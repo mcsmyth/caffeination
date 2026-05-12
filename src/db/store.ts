@@ -1,5 +1,43 @@
-import { db } from './db';
+import { db, FocusSession } from './db';
 import type { TodoItem, Project } from '../utils/todoUtils';
+
+export const SESSIONS_UPDATED_EVENT = 'sessionsUpdated';
+
+export const generateSessionId = (): string =>
+  `session-${Date.now()}-${Math.random().toString(36).substring(2, 11)}`;
+
+export const logSession = async (session: FocusSession): Promise<void> => {
+  try {
+    await db.sessions.put(session);
+    window.dispatchEvent(new CustomEvent(SESSIONS_UPDATED_EVENT));
+  } catch (err) {
+    console.error('Failed to log session', err);
+  }
+};
+
+export const getSessionsBetween = async (
+  fromMs: number,
+  toMs: number
+): Promise<FocusSession[]> => {
+  try {
+    return await db.sessions
+      .where('startedAt')
+      .between(fromMs, toMs, true, true)
+      .toArray();
+  } catch (err) {
+    console.error('Failed to query sessions', err);
+    return [];
+  }
+};
+
+export const getAllSessions = async (): Promise<FocusSession[]> => {
+  try {
+    return await db.sessions.orderBy('startedAt').toArray();
+  } catch (err) {
+    console.error('Failed to load sessions', err);
+    return [];
+  }
+};
 
 const TODOS_LEGACY_KEY = 'pomodoro_todos';
 const PROJECTS_LEGACY_KEY = 'pomodoro_projects';

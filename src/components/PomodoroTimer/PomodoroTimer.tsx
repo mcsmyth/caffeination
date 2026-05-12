@@ -15,6 +15,8 @@ import { SongChangeToast } from './SongChangeToast';
 import { SessionSummaryModal } from './SessionSummaryModal';
 import { DailyStatsBar } from './DailyStatsBar';
 import { BarChart3 } from 'lucide-react';
+import { generateSessionId, logSession } from '../../db/store';
+import { loadTodos } from '../../utils/todoUtils';
 
 const STORAGE_KEY = 'pomodoro_custom_time';
 
@@ -55,10 +57,39 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
   const [autoStartTick, setAutoStartTick] = useState<number>(0);
   const timer = usePomodoroTimer(initialTime);
 
+  // Track when the current session started so we can log it on completion
+  const sessionStartedAtRef = React.useRef<number | null>(null);
+  const loggedSessionIdRef = React.useRef<number>(-1);
+
+  useEffect(() => {
+    if (timer.sessionId > 0 && timer.sessionId !== loggedSessionIdRef.current) {
+      sessionStartedAtRef.current = Date.now();
+    }
+  }, [timer.sessionId]);
+
   // Capture completed session details once when timer hits complete
   useEffect(() => {
     if (timer.isComplete && !summary) {
       setSummary({ duration: initialTime, sessionId: timer.sessionId });
+
+      // Log the session to IndexedDB (only once per sessionId)
+      if (timer.sessionId !== loggedSessionIdRef.current && sessionStartedAtRef.current) {
+        const endedAt = Date.now();
+        const startedAt = sessionStartedAtRef.current;
+        const taskIds = loadTodos()
+          .filter((t) => t.completed && t.sessionId === timer.sessionId)
+          .map((t) => t.id);
+        void logSession({
+          id: generateSessionId(),
+          startedAt,
+          endedAt,
+          durationSeconds: initialTime,
+          completed: true,
+          taskIds: taskIds.length > 0 ? taskIds : undefined,
+          kind: 'focus',
+        });
+        loggedSessionIdRef.current = timer.sessionId;
+      }
     }
   }, [timer.isComplete, timer.sessionId, initialTime, summary]);
 
