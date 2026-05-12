@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { X, Music, Moon, Sun } from 'lucide-react';
+import { X, Music, Moon, Sun, Target } from 'lucide-react';
 import { COFFEE_SHOP_IMAGES, getCoffeeShopImageUrl } from '../../config/coffeeShopImages';
 import { MUSIC_PLAYLIST } from '../../config/musicPlaylist';
 import { getSelectedCoffeeShopImageId, setSelectedCoffeeShopImageId, getSelectedSongIndex, setSelectedSongIndex } from '../../utils/settingsUtils';
 import { saveDarkModePreference } from '../../utils/darkModeUtils';
+import { getDailyGoalMinutes, setDailyGoalMinutes } from '../../utils/goalsUtils';
 
 interface SettingsPanelProps {
   isOpen: boolean;
@@ -17,6 +18,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose, i
   const [selectedSongIndex, setSelectedSongIndexState] = useState<number>(() =>
     getSelectedSongIndex(MUSIC_PLAYLIST.length)
   );
+  const [dailyGoal, setDailyGoal] = useState<number>(getDailyGoalMinutes);
 
   // Update selected image when localStorage changes
   useEffect(() => {
@@ -27,6 +29,15 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose, i
   useEffect(() => {
     setSelectedSongIndexState(getSelectedSongIndex(MUSIC_PLAYLIST.length));
   }, [isOpen]);
+
+  useEffect(() => {
+    setDailyGoal(getDailyGoalMinutes());
+  }, [isOpen]);
+
+  const handleDailyGoalChange = (minutes: number) => {
+    setDailyGoal(minutes);
+    setDailyGoalMinutes(minutes);
+  };
 
   const handleImageSelect = (imageId: string) => {
     setSelectedImageId(imageId);
@@ -116,6 +127,35 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose, i
                   }`}
                 />
               </button>
+            </div>
+          </div>
+
+          {/* Daily Focus Goal */}
+          <div className="mb-6 pb-6 border-b border-gray-200 dark:border-gray-700">
+            <div className="flex items-center gap-3 mb-3">
+              <Target className="w-5 h-5 text-blue-500" />
+              <div>
+                <h3 className="text-lg font-semibold text-gray-800 dark:text-gray-200">
+                  Daily Focus Goal
+                </h3>
+                <p className="text-sm text-gray-600 dark:text-gray-400">
+                  {dailyGoal} minutes per day
+                </p>
+              </div>
+            </div>
+            <input
+              type="range"
+              min={15}
+              max={480}
+              step={15}
+              value={dailyGoal}
+              onChange={(e) => handleDailyGoalChange(parseInt(e.target.value, 10))}
+              className="w-full accent-blue-500"
+              aria-label="Daily focus goal in minutes"
+            />
+            <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400 mt-1">
+              <span>15m</span>
+              <span>8h</span>
             </div>
           </div>
 
