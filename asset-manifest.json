@@ -1,0 +1,15 @@
+{
+  "files": {
+    "main.css": "/coffee-timer/static/css/main.576cfbe7.css",
+    "main.js": "/coffee-timer/static/js/main.b9d04e6c.js",
+    "static/js/453.3b7d14ca.chunk.js": "/coffee-timer/static/js/453.3b7d14ca.chunk.js",
+    "index.html": "/coffee-timer/index.html",
+    "main.576cfbe7.css.map": "/coffee-timer/static/css/main.576cfbe7.css.map",
+    "main.b9d04e6c.js.map": "/coffee-timer/static/js/main.b9d04e6c.js.map",
+    "453.3b7d14ca.chunk.js.map": "/coffee-timer/static/js/453.3b7d14ca.chunk.js.map"
+  },
+  "entrypoints": [
+    "static/css/main.576cfbe7.css",
+    "static/js/main.b9d04e6c.js"
+  ]
+}
