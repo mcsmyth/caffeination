@@ -16,7 +16,9 @@ import { SessionSummaryModal } from './SessionSummaryModal';
 import { DailyStatsBar } from './DailyStatsBar';
 import { BarChart3 } from 'lucide-react';
 import { generateSessionId, logSession } from '../../db/store';
-import { loadTodos } from '../../utils/todoUtils';
+import { loadTodos, saveTodos } from '../../utils/todoUtils';
+
+const ACTIVE_TASK_KEY = 'pomodoro_active_task_id';
 
 const STORAGE_KEY = 'pomodoro_custom_time';
 
@@ -55,7 +57,30 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
   const [showAnalytics, setShowAnalytics] = useState<boolean>(false);
   const [summary, setSummary] = useState<{ duration: number; sessionId: number } | null>(null);
   const [autoStartTick, setAutoStartTick] = useState<number>(0);
+  const [activeTaskId, setActiveTaskIdState] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(ACTIVE_TASK_KEY);
+    } catch {
+      return null;
+    }
+  });
   const timer = usePomodoroTimer(initialTime);
+
+  const setActiveTaskId = (id: string | null) => {
+    setActiveTaskIdState(id);
+    try {
+      if (id) localStorage.setItem(ACTIVE_TASK_KEY, id);
+      else localStorage.removeItem(ACTIVE_TASK_KEY);
+    } catch {}
+  };
+
+  const handleStartTask = (taskId: string) => {
+    setActiveTaskId(taskId);
+    if (timer.isComplete || timer.timeRemaining === 0) {
+      timer.setTime(initialTime);
+    }
+    timer.start();
+  };
 
   // Track when the current session started so we can log it on completion
   const sessionStartedAtRef = React.useRef<number | null>(null);
@@ -79,6 +104,8 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         const taskIds = loadTodos()
           .filter((t) => t.completed && t.sessionId === timer.sessionId)
           .map((t) => t.id);
+        // Sessions ≤5 minutes are treated as breaks for analytics purposes
+        const kind: 'focus' | 'break' = initialTime <= 5 * 60 ? 'break' : 'focus';
         void logSession({
           id: generateSessionId(),
           startedAt,
@@ -86,12 +113,24 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           durationSeconds: initialTime,
           completed: true,
           taskIds: taskIds.length > 0 ? taskIds : undefined,
-          kind: 'focus',
+          kind,
         });
         loggedSessionIdRef.current = timer.sessionId;
+
+        // Add focus minutes to the active task (focus sessions only)
+        if (kind === 'focus' && activeTaskId) {
+          const minutesToAdd = Math.round(initialTime / 60);
+          const current = loadTodos();
+          const updated = current.map((t) =>
+            t.id === activeTaskId
+              ? { ...t, minutesAccumulated: (t.minutesAccumulated ?? 0) + minutesToAdd }
+              : t
+          );
+          saveTodos(updated);
+        }
       }
     }
-  }, [timer.isComplete, timer.sessionId, initialTime, summary]);
+  }, [timer.isComplete, timer.sessionId, initialTime, summary, activeTaskId]);
 
   // Start the timer after a break-initiated time change has propagated
   useEffect(() => {
@@ -276,6 +315,8 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                       isTimerRunning={timer.isRunning}
                       sessionId={timer.sessionId}
                       isTimerActive={timer.isRunning}
+                      activeTaskId={activeTaskId}
+                      onStartTask={handleStartTask}
                     />
                   </div>
 
@@ -304,6 +345,8 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
             isTimerRunning={timer.isRunning}
             sessionId={timer.sessionId}
             isTimerActive={timer.isRunning}
+            activeTaskId={activeTaskId}
+            onStartTask={handleStartTask}
           />
         )}
 

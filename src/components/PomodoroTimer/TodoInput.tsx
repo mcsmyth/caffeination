@@ -2,37 +2,46 @@ import React, { useState, KeyboardEvent } from 'react';
 import { Plus } from 'lucide-react';
 
 interface TodoInputProps {
-  onAddTodo: (text: string) => void;
+  onAddTodo: (text: string, timeEstimateMinutes?: number) => void;
   disabled?: boolean;
 }
 
 const MAX_TODO_LENGTH = 200;
 
+const ESTIMATE_CHIPS: Array<{ value: number; label: string }> = [
+  { value: 15, label: '15m' },
+  { value: 30, label: '30m' },
+  { value: 45, label: '45m' },
+  { value: 60, label: '1h' },
+  { value: 90, label: '1h 30m' },
+  { value: 120, label: '2h' },
+  { value: 180, label: '3h' },
+  { value: 240, label: '4h' },
+];
+
 export const TodoInput: React.FC<TodoInputProps> = ({ onAddTodo, disabled = false }) => {
   const [inputValue, setInputValue] = useState<string>('');
+  const [estimate, setEstimate] = useState<number>(0);
 
   const handleSubmit = () => {
     const trimmed = inputValue.trim();
-    
-    if (trimmed.length === 0) {
-      return; // Don't add empty todos
-    }
+    if (trimmed.length === 0) return;
 
-    if (trimmed.length > MAX_TODO_LENGTH) {
-      // Truncate if too long (could show warning instead)
-      onAddTodo(trimmed.substring(0, MAX_TODO_LENGTH));
-    } else {
-      onAddTodo(trimmed);
-    }
+    const text = trimmed.length > MAX_TODO_LENGTH ? trimmed.substring(0, MAX_TODO_LENGTH) : trimmed;
+    onAddTodo(text, estimate > 0 ? estimate : undefined);
 
-    // Clear input after adding
     setInputValue('');
+    setEstimate(0);
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && !disabled) {
       handleSubmit();
     }
+  };
+
+  const handleChipClick = (value: number) => {
+    setEstimate((current) => (current === value ? 0 : value));
   };
 
   const isDisabled = disabled || inputValue.trim().length === 0;
@@ -48,7 +57,7 @@ export const TodoInput: React.FC<TodoInputProps> = ({ onAddTodo, disabled = fals
           placeholder="Add a new task..."
           disabled={disabled}
           maxLength={MAX_TODO_LENGTH}
-          className="flex-1 px-4 py-2 border border-white/30 rounded-lg 
+          className="flex-1 min-w-0 px-4 py-2 border border-white/30 rounded-lg
                      bg-white/90 dark:bg-gray-800/90 backdrop-blur-sm
                      text-gray-900 dark:text-gray-100
                      focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent
@@ -56,6 +65,7 @@ export const TodoInput: React.FC<TodoInputProps> = ({ onAddTodo, disabled = fals
                      placeholder-gray-500 dark:placeholder-gray-400 shadow-lg"
           aria-label="Add a new task"
         />
+
         <button
           onClick={handleSubmit}
           disabled={isDisabled}
@@ -69,6 +79,42 @@ export const TodoInput: React.FC<TodoInputProps> = ({ onAddTodo, disabled = fals
           <Plus className="w-5 h-5" />
           <span className="hidden sm:inline">Add</span>
         </button>
+      </div>
+
+      {/* Time estimate chips */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-xs text-white/80 mr-1 drop-shadow" style={{ textShadow: '0 1px 4px rgba(0,0,0,0.6)' }}>
+          Estimate:
+        </span>
+        {ESTIMATE_CHIPS.map((chip) => {
+          const selected = estimate === chip.value;
+          return (
+            <button
+              key={chip.value}
+              type="button"
+              onClick={() => handleChipClick(chip.value)}
+              disabled={disabled}
+              aria-pressed={selected}
+              className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed ${
+                selected
+                  ? 'bg-blue-600 border-blue-500 text-white shadow-md'
+                  : 'bg-white/15 border-white/30 text-white hover:bg-white/25 backdrop-blur-sm'
+              }`}
+            >
+              {chip.label}
+            </button>
+          );
+        })}
+        {estimate > 0 && (
+          <button
+            type="button"
+            onClick={() => setEstimate(0)}
+            className="px-2 py-1 rounded-full text-xs font-medium text-white/80 hover:text-white hover:bg-white/15 transition-colors"
+            aria-label="Clear estimate"
+          >
+            Clear
+          </button>
+        )}
       </div>
     </div>
   );

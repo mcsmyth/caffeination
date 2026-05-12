@@ -28,7 +28,21 @@ export interface TodoItem {
   sessionId?: number;      // Timer session when task was completed
   timeSpent?: number;      // Time spent in seconds
   projectId?: string;      // Associated project ID (optional)
+  timeEstimateMinutes?: number;  // Planned focus time in minutes
+  minutesAccumulated?: number;   // Focus minutes logged against this task
 }
+
+/**
+ * Format a minute count as "30m", "1h", or "1h 30m"
+ */
+export const formatMinutes = (minutes: number): string => {
+  if (minutes <= 0) return '0m';
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h ${m}m`;
+};
 
 export const loadTodos = (): TodoItem[] => getCachedTodos();
 
@@ -50,13 +64,16 @@ export const generateTodoId = (): string => {
  * @param text - Task description
  * @returns New TodoItem object
  */
-export const createTodo = (text: string): TodoItem => {
+export const createTodo = (text: string, timeEstimateMinutes?: number): TodoItem => {
   return {
     id: generateTodoId(),
     text: text.trim(),
     completed: false,
     createdAt: Date.now(),
     order: Date.now(), // Use timestamp for simple ordering
+    timeEstimateMinutes:
+      timeEstimateMinutes && timeEstimateMinutes > 0 ? timeEstimateMinutes : undefined,
+    minutesAccumulated: 0,
   };
 };
 

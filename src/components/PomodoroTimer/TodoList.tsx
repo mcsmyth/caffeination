@@ -28,12 +28,16 @@ interface TodoListProps {
   isTimerRunning?: boolean;
   sessionId?: number;
   isTimerActive?: boolean; // Whether timer is running (not paused)
+  activeTaskId?: string | null;
+  onStartTask?: (taskId: string) => void;
 }
 
 export const TodoList: React.FC<TodoListProps> = ({
   isTimerRunning = false,
   sessionId = 0,
-  isTimerActive = false
+  isTimerActive = false,
+  activeTaskId = null,
+  onStartTask,
 }) => {
   // Initialize state from localStorage immediately to ensure fresh data on mount
   const [todos, setTodos] = useState<TodoItem[]>(() => {
@@ -150,8 +154,8 @@ export const TodoList: React.FC<TodoListProps> = ({
     }
   }, [sessionId, isTimerActive]);
 
-  const handleAddTodo = (text: string) => {
-    const newTodo = createTodo(text);
+  const handleAddTodo = (text: string, pomodoroEstimate?: number) => {
+    const newTodo = createTodo(text, pomodoroEstimate);
     setTodos((prevTodos) => [...prevTodos, newTodo]);
   };
 
@@ -283,6 +287,8 @@ export const TodoList: React.FC<TodoListProps> = ({
                         todo={todo}
                         onToggle={handleToggleTodo}
                         onDelete={handleDeleteTodo}
+                        onStart={onStartTask}
+                        isActiveTask={activeTaskId === todo.id}
                       />
                     ))}
                   </div>

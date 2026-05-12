@@ -6,12 +6,16 @@ interface TodoListPanelProps {
   isTimerRunning: boolean;
   sessionId?: number;
   isTimerActive?: boolean;
+  activeTaskId?: string | null;
+  onStartTask?: (taskId: string) => void;
 }
 
 export const TodoListPanel: React.FC<TodoListPanelProps> = ({
   isTimerRunning,
   sessionId,
-  isTimerActive
+  isTimerActive,
+  activeTaskId,
+  onStartTask,
 }) => {
   const [isOpen, setIsOpen] = useState<boolean>(false);
   const [reloadTrigger, setReloadTrigger] = useState<number>(0);
@@ -84,6 +88,8 @@ export const TodoListPanel: React.FC<TodoListPanelProps> = ({
             isTimerRunning={isTimerRunning}
             sessionId={sessionId}
             isTimerActive={isTimerActive}
+            activeTaskId={activeTaskId}
+            onStartTask={onStartTask}
           />
         </div>
       </div>
