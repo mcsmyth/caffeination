@@ -12,6 +12,8 @@ import { SettingsButton } from './SettingsButton';
 import { SettingsPanel } from './SettingsPanel';
 import { AnalyticsView } from './AnalyticsView';
 import { SongChangeToast } from './SongChangeToast';
+import { SessionSummaryModal } from './SessionSummaryModal';
+import { DailyStatsBar } from './DailyStatsBar';
 import { BarChart3 } from 'lucide-react';
 
 const STORAGE_KEY = 'pomodoro_custom_time';
@@ -49,7 +51,31 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
   const [customTime, setCustomTime] = useState<number>(getCustomTime);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [showAnalytics, setShowAnalytics] = useState<boolean>(false);
+  const [summary, setSummary] = useState<{ duration: number; sessionId: number } | null>(null);
+  const [autoStartTick, setAutoStartTick] = useState<number>(0);
   const timer = usePomodoroTimer(initialTime);
+
+  // Capture completed session details once when timer hits complete
+  useEffect(() => {
+    if (timer.isComplete && !summary) {
+      setSummary({ duration: initialTime, sessionId: timer.sessionId });
+    }
+  }, [timer.isComplete, timer.sessionId, initialTime, summary]);
+
+  // Start the timer after a break-initiated time change has propagated
+  useEffect(() => {
+    if (autoStartTick > 0) {
+      timer.start();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoStartTick]);
+
+  const handleStartBreak = (breakSeconds: number) => {
+    setSummary(null);
+    setInitialTime(breakSeconds);
+    timer.setTime(breakSeconds);
+    setAutoStartTick((t) => t + 1);
+  };
 
   // Reusable AudioContext to prevent memory leaks
   const audioContextRef = React.useRef<AudioContext | null>(null);
@@ -164,9 +190,10 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                   <h1 className="text-4xl md:text-5xl font-bold text-white mb-2 drop-shadow-lg" style={{ textShadow: '0 4px 20px rgba(0, 0, 0, 0.8)' }}>
                     ☕ Caffeination
                   </h1>
-                  <p className="text-white text-lg drop-shadow-md" style={{ textShadow: '0 2px 10px rgba(0, 0, 0, 0.7)' }}>
+                  <p className="text-white text-lg drop-shadow-md mb-4" style={{ textShadow: '0 2px 10px rgba(0, 0, 0, 0.7)' }}>
                     Stay focused in your workflow with a cup of coffee (or matcha), some lofi jazz, and some coffee shop vibes.
                   </p>
+                  <DailyStatsBar />
                 </div>
 
                 {/* Content Container with semi-transparent background */}
@@ -254,6 +281,15 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
 
       {/* Song Change Toast */}
       <SongChangeToast />
+
+      {/* Session Summary Modal — shown when a focus session completes */}
+      <SessionSummaryModal
+        isOpen={summary !== null}
+        sessionDurationSeconds={summary?.duration ?? 0}
+        sessionId={summary?.sessionId ?? 0}
+        onClose={() => setSummary(null)}
+        onStartBreak={handleStartBreak}
+      />
     </>
   );
 };
