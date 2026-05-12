@@ -184,7 +184,16 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           {/* When timer is NOT running - Scrollable content layout */}
           {!timer.isRunning && (
             <div className="absolute inset-0 z-20 overflow-y-auto">
-              <div className="min-h-full flex flex-col items-center justify-center px-4 py-8">
+              {/* Readability vignette — darker at top/bottom, light in the middle so the timer hero keeps its vivid background */}
+              <div
+                className="pointer-events-none fixed inset-0 z-0"
+                style={{
+                  background:
+                    'linear-gradient(to bottom, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0.15) 35%, rgba(0,0,0,0.15) 55%, rgba(0,0,0,0.55) 100%)',
+                }}
+                aria-hidden="true"
+              />
+              <div className="relative min-h-full flex flex-col items-center justify-center px-4 py-8">
                 {/* Header */}
                 <div className="text-center mb-8">
                   <h1 className="text-4xl md:text-5xl font-bold text-white mb-2 drop-shadow-lg" style={{ textShadow: '0 4px 20px rgba(0, 0, 0, 0.8)' }}>
@@ -230,8 +239,8 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                     />
                   </div>
 
-                  {/* Todo List */}
-                  <div className="mb-8">
+                  {/* Todo List — wrapped in a glass card for readability over busy backgrounds */}
+                  <div className="mb-8 rounded-2xl bg-white/15 dark:bg-gray-900/40 backdrop-blur-md ring-1 ring-white/20 shadow-2xl p-5 md:p-6">
                     <TodoList
                       isTimerRunning={timer.isRunning}
                       sessionId={timer.sessionId}
