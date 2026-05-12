@@ -4,7 +4,7 @@
 
 @layer base {
   html {
-    font-family: 'Space Mono', monospace;
+    font-family: 'Google Sans', system-ui, sans-serif;
   }
 }
 

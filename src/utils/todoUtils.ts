@@ -1,3 +1,10 @@
+import {
+  getCachedTodos,
+  getCachedProjects,
+  replaceTodos,
+  replaceProjects,
+} from '../db/store';
+
 /**
  * Project data structure
  */
@@ -23,67 +30,11 @@ export interface TodoItem {
   projectId?: string;      // Associated project ID (optional)
 }
 
-const STORAGE_KEY = 'pomodoro_todos';
-const PROJECTS_STORAGE_KEY = 'pomodoro_projects';
+export const loadTodos = (): TodoItem[] => getCachedTodos();
 
-/**
- * Read todos from localStorage
- * @returns Array of TodoItem or empty array if none exist or error occurs
- */
-export const loadTodos = (): TodoItem[] => {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (!stored) return [];
-    
-    const parsed = JSON.parse(stored);
-    
-    // Validate that it's an array
-    if (!Array.isArray(parsed)) {
-      console.warn('Invalid todo data format, resetting to empty array');
-      return [];
-    }
-    
-    // Basic validation - ensure each item has required fields
-    const validated = parsed.filter((item: any) => {
-      return (
-        item &&
-        typeof item.id === 'string' &&
-        typeof item.text === 'string' &&
-        typeof item.completed === 'boolean' &&
-        typeof item.createdAt === 'number' &&
-        typeof item.order === 'number'
-      );
-    });
-    
-    // If some items were invalid, save the cleaned version
-    if (validated.length !== parsed.length) {
-      saveTodos(validated);
-    }
-    
-    return validated;
-  } catch (error) {
-    console.error('Error loading todos:', error);
-    return [];
-  }
-};
-
-/**
- * Save todos to localStorage
- * @param todos - Array of TodoItem to save
- */
 export const saveTodos = (todos: TodoItem[]): void => {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(todos));
-    // Dispatch custom event to notify other TodoList instances in the same window
-    window.dispatchEvent(new CustomEvent('todosUpdated', { detail: todos }));
-  } catch (error) {
-    // Handle quota exceeded or other storage errors
-    if (error instanceof DOMException && error.name === 'QuotaExceededError') {
-      console.error('localStorage quota exceeded. Consider clearing old todos.');
-    } else {
-      console.error('Error saving todos:', error);
-    }
-  }
+  replaceTodos(todos);
+  window.dispatchEvent(new CustomEvent('todosUpdated', { detail: todos }));
 };
 
 /**
@@ -138,63 +89,11 @@ export const formatTimeSpent = (seconds: number): string => {
 
 // ==================== Project Management Functions ====================
 
-/**
- * Load projects from localStorage
- * @returns Array of Project or empty array if none exist or error occurs
- */
-export const loadProjects = (): Project[] => {
-  try {
-    const stored = localStorage.getItem(PROJECTS_STORAGE_KEY);
-    if (!stored) return [];
-    
-    const parsed = JSON.parse(stored);
-    
-    // Validate that it's an array
-    if (!Array.isArray(parsed)) {
-      console.warn('Invalid project data format, resetting to empty array');
-      return [];
-    }
-    
-    // Basic validation - ensure each item has required fields
-    const validated = parsed.filter((item: any) => {
-      return (
-        item &&
-        typeof item.id === 'string' &&
-        typeof item.name === 'string' &&
-        typeof item.createdAt === 'number' &&
-        typeof item.order === 'number'
-      );
-    });
-    
-    // If some items were invalid, save the cleaned version
-    if (validated.length !== parsed.length) {
-      saveProjects(validated);
-    }
-    
-    return validated;
-  } catch (error) {
-    console.error('Error loading projects:', error);
-    return [];
-  }
-};
+export const loadProjects = (): Project[] => getCachedProjects();
 
-/**
- * Save projects to localStorage
- * @param projects - Array of Project to save
- */
 export const saveProjects = (projects: Project[]): void => {
-  try {
-    localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(projects));
-    // Dispatch custom event to notify other TodoList instances in the same window
-    window.dispatchEvent(new CustomEvent('projectsUpdated', { detail: projects }));
-  } catch (error) {
-    // Handle quota exceeded or other storage errors
-    if (error instanceof DOMException && error.name === 'QuotaExceededError') {
-      console.error('localStorage quota exceeded. Consider clearing old projects.');
-    } else {
-      console.error('Error saving projects:', error);
-    }
-  }
+  replaceProjects(projects);
+  window.dispatchEvent(new CustomEvent('projectsUpdated', { detail: projects }));
 };
 
 /**

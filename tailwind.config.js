@@ -12,7 +12,8 @@ module.exports = {
         accent: '#F59E0B',
       },
       fontFamily: {
-        sans: ['Space Mono', 'monospace'],
+        sans: ['Google Sans', 'system-ui', 'sans-serif'],
+        mono: ['Space Mono', 'monospace'],
       },
     },
   },
