@@ -7,6 +7,7 @@ interface KeyboardShortcutsModalProps {
 }
 
 const SHORTCUTS: Array<{ keys: string[]; description: string }> = [
+  { keys: ['⌘', 'K'], description: 'Open Spotlight command search (Ctrl+K on Win/Linux)' },
   { keys: ['Space'], description: 'Start or pause timer' },
   { keys: ['R'], description: 'Reset current timer' },
   { keys: ['+'], description: 'Add 5 minutes to active session' },
