@@ -52,6 +52,7 @@ When modifying state that needs to sync across components (e.g., todos, projects
 - `TodoList.tsx` - Main todo interface (shown when timer stopped)
 - `TodoListPanel.tsx` - Collapsible side panel (shown when timer running)
 - `AnalyticsView.tsx` - Task analytics dashboard with time tracking
+- `CommandPalette.tsx` - Spotlight-style command palette (Command/Ctrl+K) for existing timer, music, task, and settings actions
 
 **Utility Modules** (src/utils/):
 - `timerUtils.ts` - Time formatting, presets, fill percentage calculations
@@ -147,4 +148,8 @@ Modern browsers require user interaction before playing audio. The MusicPlayer h
 - **Unit tests**: Jest (via react-scripts)
 - **E2E tests**: Playwright (test:e2e commands)
 
-When adding features, prioritize E2E tests for user workflows (timer start/stop, todo CRUD, music playback).
+When adding features, prioritize E2E tests for user workflows (timer start/stop, todo CRUD, music playback, command palette).
+
+### Command Palette
+
+Open with Command+K (Ctrl+K on non-Mac). Search covers existing timer controls, presets, custom time, dark mode, music mute/playlist, tasks, projects, analytics, and settings. Escape closes it; arrows and Enter navigate and run. Typing in task inputs is only interrupted by the palette chord. The palette documents Space (start/pause) and R (reset) for empty-search use.

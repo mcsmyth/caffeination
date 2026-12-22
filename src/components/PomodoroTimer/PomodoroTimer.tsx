@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { usePomodoroTimer } from '../../hooks/usePomodoroTimer';
 import {
   DEFAULT_PRESETS,
   formatTime,
   getDefaultKindForSeconds,
   minutesToSeconds,
+  secondsToMinutes,
   SessionKind,
 } from '../../utils/timerUtils';
 import { CoffeeMug } from './CoffeeMug';
@@ -22,6 +23,7 @@ import { SessionSummaryModal } from './SessionSummaryModal';
 import { DailyStatsBar } from './DailyStatsBar';
 import { KeyboardShortcutsModal } from './KeyboardShortcutsModal';
 import { CoffeeProgressCup } from './CoffeeProgressCup';
+import { CommandPalette, PaletteCommand } from './CommandPalette';
 import {
   BarChart3,
   Check,
@@ -35,7 +37,7 @@ import {
   X,
 } from 'lucide-react';
 import { generateSessionId, logSession } from '../../db/store';
-import { formatMinutes, loadTodos, saveTodos, TodoItem } from '../../utils/todoUtils';
+import { formatMinutes, loadProjects, loadTodos, saveTodos, TodoItem } from '../../utils/todoUtils';
 import { sendSessionCompleteNotification } from '../../utils/notificationUtils';
 import { playCompletionChime } from '../../utils/chimeUtils';
 import {
@@ -52,6 +54,7 @@ import {
   getSelectedSongIndex,
   getShowProgressCup,
   MUSIC_VOLUME_CHANGED_EVENT,
+  setSelectedSongIndex,
   VISUAL_PREFS_CHANGED_EVENT,
 } from '../../utils/settingsUtils';
 import {
@@ -59,6 +62,14 @@ import {
   WAKE_LOCK_CHANGED_EVENT,
   wakeLockManager,
 } from '../../utils/wakeLockUtils';
+import { toggleDarkMode } from '../../utils/darkModeUtils';
+import {
+  getPaletteToggleShortcutLabel,
+  isCommandPaletteToggleEvent,
+  parseCustomMinutesQuery,
+  readMusicMuted,
+  toggleMusicMuted,
+} from '../../utils/commandPaletteUtils';
 import { MUSIC_PLAYLIST } from '../../config/musicPlaylist';
 
 const ACTIVE_TASK_KEY = 'pomodoro_active_task_id';
@@ -137,8 +148,24 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
   // Overlays & modals
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState<boolean>(false);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
+  const [commandPaletteQuery, setCommandPaletteQuery] = useState<string>('');
   const [isTodoPanelOpen, setIsTodoPanelOpen] = useState<boolean>(false);
   const [showAnalytics, setShowAnalytics] = useState<boolean>(false);
+  const [todoCatalog, setTodoCatalog] = useState<TodoItem[]>(() => {
+    try {
+      return loadTodos();
+    } catch {
+      return [];
+    }
+  });
+  const [projectCatalog, setProjectCatalog] = useState(() => {
+    try {
+      return loadProjects();
+    } catch {
+      return [];
+    }
+  });
   const [summary, setSummary] = useState<{
     duration: number;
     sessionId: number;
@@ -290,6 +317,25 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       window.removeEventListener('todosUpdated', syncActiveTask);
     };
   }, [activeTaskId, setActiveTaskId]);
+
+  useEffect(() => {
+    const syncCatalogs = () => {
+      try {
+        setTodoCatalog(loadTodos());
+        setProjectCatalog(loadProjects());
+      } catch {
+        setTodoCatalog([]);
+        setProjectCatalog([]);
+      }
+    };
+    syncCatalogs();
+    window.addEventListener('todosUpdated', syncCatalogs);
+    window.addEventListener('projectsUpdated', syncCatalogs);
+    return () => {
+      window.removeEventListener('todosUpdated', syncCatalogs);
+      window.removeEventListener('projectsUpdated', syncCatalogs);
+    };
+  }, []);
 
   const handleStartTask = (taskId: string) => {
     setActiveTaskId(taskId);
@@ -553,10 +599,337 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     localStorage.setItem(STORAGE_KEY, seconds.toString());
   };
 
+  const closeCommandPalette = useCallback(() => {
+    setIsCommandPaletteOpen(false);
+    setCommandPaletteQuery('');
+  }, []);
+
+  const openCommandPalette = useCallback(() => {
+    setIsShortcutsOpen(false);
+    setCommandPaletteQuery('');
+    setIsCommandPaletteOpen(true);
+  }, []);
+
+  const toggleTimerFromPalette = useCallback(() => {
+    if (timer.isRunning) timer.pause();
+    else timer.start();
+  }, [timer]);
+
+  const focusTaskComposer = useCallback(() => {
+    if (showAnalytics) setShowAnalytics(false);
+    if (timer.isRunning) setIsTodoPanelOpen(true);
+    window.setTimeout(() => {
+      const inputs = Array.from(
+        document.querySelectorAll<HTMLInputElement>('[aria-label="Add a new task"]')
+      );
+      const visible = inputs.find((input) => input.offsetParent !== null) ?? inputs[0];
+      visible?.focus();
+    }, 80);
+  }, [showAnalytics, timer.isRunning]);
+
+  const paletteShortcutLabel = getPaletteToggleShortcutLabel();
+
+  const totalSessionSeconds = initialTime + extendedSeconds;
+  const elapsedSeconds = Math.max(0, totalSessionSeconds - timer.timeRemaining);
+  const sessionProgressPercent =
+    totalSessionSeconds > 0 ? Math.min(100, (elapsedSeconds / totalSessionSeconds) * 100) : 0;
+  const canFinishEarly = !timer.isComplete && elapsedSeconds >= 10;
+
+  const paletteCommands = useMemo<PaletteCommand[]>(() => {
+    const run = (action: () => void) => () => {
+      closeCommandPalette();
+      action();
+    };
+
+    const commands: PaletteCommand[] = [];
+    const customMinutesFromQuery = parseCustomMinutesQuery(commandPaletteQuery);
+    const projectNameById = new Map(projectCatalog.map((project) => [project.id, project.name]));
+
+    if (customMinutesFromQuery !== null) {
+      commands.push({
+        id: 'custom-from-query',
+        title: `Set timer to ${customMinutesFromQuery} minutes`,
+        description: 'Apply a custom focus length',
+        group: 'Timer',
+        keywords: ['custom', 'minutes', String(customMinutesFromQuery)],
+        run: run(() => handleCustomTimeSet(minutesToSeconds(customMinutesFromQuery))),
+      });
+    }
+
+    commands.push(
+      {
+        id: 'timer-toggle',
+        title: timer.isRunning ? 'Pause timer' : 'Start timer',
+        description: timer.isRunning ? 'Pause the current session' : 'Start or resume the timer',
+        group: 'Timer',
+        shortcut: 'Space',
+        keywords: ['play', 'pause', 'resume', 'begin'],
+        run: run(toggleTimerFromPalette),
+      },
+      {
+        id: 'timer-reset',
+        title: 'Reset timer',
+        description: 'Restore the current preset length',
+        group: 'Timer',
+        shortcut: 'R',
+        keywords: ['restart', 'clear'],
+        run: run(handleReset),
+      }
+    );
+
+    if (timer.isRunning || canFinishEarly) {
+      commands.push({
+        id: 'timer-extend',
+        title: 'Add 5 minutes',
+        description: 'Extend the current session',
+        group: 'Timer',
+        shortcut: '+',
+        keywords: ['extend', 'plus', 'five'],
+        run: run(handleExtendSession),
+      });
+    }
+
+    if (canFinishEarly) {
+      commands.push({
+        id: 'timer-finish-early',
+        title: 'Finish and log session',
+        description: 'Complete now and record elapsed time',
+        group: 'Timer',
+        keywords: ['complete', 'done', 'log'],
+        run: run(handleFinishEarly),
+      });
+    }
+
+    commands.push(
+      {
+        id: 'preset-short-break',
+        title: 'Short Break · 5 min',
+        group: 'Presets',
+        keywords: ['break', '5', 'short'],
+        run: run(() => handlePresetSelect(DEFAULT_PRESETS.SHORT_BREAK, 'break')),
+      },
+      {
+        id: 'preset-medium-break',
+        title: 'Medium Break · 15 min',
+        group: 'Presets',
+        keywords: ['break', '15', 'long', 'medium'],
+        run: run(() => handlePresetSelect(DEFAULT_PRESETS.MEDIUM_BREAK, 'break')),
+      },
+      {
+        id: 'preset-pomodoro',
+        title: 'Pomodoro · 25 min',
+        group: 'Presets',
+        keywords: ['focus', '25', 'classic'],
+        run: run(() => handlePresetSelect(DEFAULT_PRESETS.POMODORO, 'focus')),
+      },
+      {
+        id: 'preset-extended',
+        title: 'Extended · 30 min',
+        group: 'Presets',
+        keywords: ['focus', '30', 'extended'],
+        run: run(() => handlePresetSelect(DEFAULT_PRESETS.EXTENDED, 'focus')),
+      },
+      {
+        id: 'preset-custom',
+        title: `Custom timer · ${secondsToMinutes(customTime)} min`,
+        description: 'Use the saved custom length (1–60 minutes)',
+        group: 'Presets',
+        keywords: ['custom', 'minutes', String(secondsToMinutes(customTime))],
+        run: run(() => handleCustomTimeSet(customTime)),
+      }
+    );
+
+    commands.push(
+      {
+        id: 'toggle-dark-mode',
+        title: isDarkMode ? 'Switch to light mode' : 'Switch to dark mode',
+        group: 'Settings',
+        keywords: ['theme', 'dark', 'light', 'appearance'],
+        run: run(() => setIsDarkMode(toggleDarkMode(isDarkMode))),
+      },
+      {
+        id: 'open-settings',
+        title: isSettingsOpen ? 'Close settings' : 'Open settings',
+        group: 'Settings',
+        shortcut: 'S',
+        keywords: ['preferences', 'options'],
+        run: run(() => setIsSettingsOpen((open) => !open)),
+      },
+      {
+        id: 'open-shortcuts',
+        title: 'Show keyboard shortcuts',
+        group: 'Settings',
+        shortcut: '?',
+        keywords: ['help', 'keys', 'hotkeys'],
+        run: run(() => setIsShortcutsOpen(true)),
+      }
+    );
+
+    const muted = isAudioMuted || readMusicMuted();
+    commands.push({
+      id: 'music-mute',
+      title: muted ? 'Unmute music and ambience' : 'Mute music and ambience',
+      group: 'Music',
+      shortcut: 'M',
+      keywords: ['audio', 'sound', 'volume', 'mute'],
+      run: run(() => {
+        toggleMusicMuted();
+      }),
+    });
+
+    if (MUSIC_PLAYLIST.length > 1) {
+      commands.push({
+        id: 'music-skip',
+        title: 'Skip to next track',
+        description: MUSIC_PLAYLIST[currentSongIndex]?.title,
+        group: 'Music',
+        shortcut: 'N',
+        keywords: ['playlist', 'song', 'next'],
+        run: run(() => {
+          const nextIndex = (currentSongIndex + 1) % MUSIC_PLAYLIST.length;
+          setSelectedSongIndex(nextIndex);
+        }),
+      });
+    }
+
+    MUSIC_PLAYLIST.forEach((song, index) => {
+      commands.push({
+        id: `music-song-${index}`,
+        title: `Play ${song.title || song.filename}`,
+        description: index === currentSongIndex ? 'Currently selected' : 'Switch playlist track',
+        group: 'Music',
+        keywords: ['playlist', 'song', song.title || '', song.filename],
+        run: run(() => setSelectedSongIndex(index)),
+      });
+    });
+
+    commands.push({
+      id: 'add-task',
+      title: 'Add a task',
+      description: 'Focus the task composer',
+      group: 'Tasks',
+      keywords: ['todo', 'new', 'create'],
+      run: run(focusTaskComposer),
+    });
+
+    if (timer.isRunning) {
+      commands.push({
+        id: 'toggle-task-panel',
+        title: isTodoPanelOpen ? 'Close task drawer' : 'Open task drawer',
+        group: 'Tasks',
+        shortcut: 'T',
+        keywords: ['todo', 'panel', 'drawer'],
+        run: run(() => setIsTodoPanelOpen((open) => !open)),
+      });
+    }
+
+    if (activeTask) {
+      commands.push(
+        {
+          id: 'complete-active-task',
+          title: `Complete “${activeTask.text}”`,
+          group: 'Tasks',
+          keywords: ['done', 'finish', activeTask.text],
+          run: run(handleCompleteActiveTask),
+        },
+        {
+          id: 'unpin-active-task',
+          title: 'Unpin active task',
+          group: 'Tasks',
+          keywords: ['clear', 'active', activeTask.text],
+          run: run(() => setActiveTaskId(null)),
+        }
+      );
+    }
+
+    todoCatalog
+      .filter((todo) => !todo.completed)
+      .forEach((todo) => {
+        const projectName = todo.projectId ? projectNameById.get(todo.projectId) : undefined;
+        commands.push({
+          id: `start-task-${todo.id}`,
+          title: `Start task: ${todo.text}`,
+          description: projectName ? `Project · ${projectName}` : 'Pin as the active focus task',
+          group: 'Tasks',
+          keywords: ['todo', 'focus', todo.text, projectName ?? ''],
+          run: run(() => handleStartTask(todo.id)),
+        });
+      });
+
+    projectCatalog.forEach((project) => {
+      const nextTask = todoCatalog.find(
+        (todo) => !todo.completed && todo.projectId === project.id
+      );
+      commands.push({
+        id: `project-${project.id}`,
+        title: nextTask ? `Start next task in ${project.name}` : `Project: ${project.name}`,
+        description: nextTask ? nextTask.text : 'No open tasks in this project',
+        group: 'Projects',
+        keywords: ['project', project.name, nextTask?.text ?? ''],
+        run: run(() => {
+          if (nextTask) handleStartTask(nextTask.id);
+          else focusTaskComposer();
+        }),
+      });
+    });
+
+    commands.push({
+      id: 'open-analytics',
+      title: showAnalytics ? 'Back to timer' : 'Open analytics',
+      group: 'App',
+      keywords: ['stats', 'history', 'insights'],
+      run: run(() => setShowAnalytics((open) => !open)),
+    });
+
+    return commands;
+  }, [
+    activeTask,
+    canFinishEarly,
+    closeCommandPalette,
+    commandPaletteQuery,
+    currentSongIndex,
+    customTime,
+    focusTaskComposer,
+    handleCompleteActiveTask,
+    handleCustomTimeSet,
+    handleExtendSession,
+    handleFinishEarly,
+    handlePresetSelect,
+    handleReset,
+    handleStartTask,
+    isAudioMuted,
+    isDarkMode,
+    isSettingsOpen,
+    isTodoPanelOpen,
+    projectCatalog,
+    setActiveTaskId,
+    setIsDarkMode,
+    showAnalytics,
+    timer.isRunning,
+    todoCatalog,
+    toggleTimerFromPalette,
+  ]);
+
+  // Command/Ctrl+K opens the palette even while typing in task fields.
+  useEffect(() => {
+    const handlePaletteChord = (event: KeyboardEvent) => {
+      if (!isCommandPaletteToggleEvent(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (isCommandPaletteOpen) closeCommandPalette();
+      else openCommandPalette();
+    };
+    window.addEventListener('keydown', handlePaletteChord, true);
+    return () => {
+      window.removeEventListener('keydown', handlePaletteChord, true);
+    };
+  }, [closeCommandPalette, isCommandPaletteOpen, openCommandPalette]);
+
   // Global keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isCommandPaletteOpen) return;
       if (isEditableElement(e.target)) return;
 
       if (e.key === 'Escape') {
@@ -619,6 +992,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     timer,
     handleReset,
     handleExtendSession,
+    isCommandPaletteOpen,
     isSettingsOpen,
     isShortcutsOpen,
     isTodoPanelOpen,
@@ -626,16 +1000,31 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     summary,
   ]);
 
+  const commandPalette = (
+    <CommandPalette
+      isOpen={isCommandPaletteOpen}
+      commands={paletteCommands}
+      query={commandPaletteQuery}
+      onQueryChange={setCommandPaletteQuery}
+      onClose={closeCommandPalette}
+      onToggleTimer={toggleTimerFromPalette}
+      onResetTimer={handleReset}
+    />
+  );
+
   // Show analytics view if requested
   if (showAnalytics) {
-    return <AnalyticsView onBack={() => setShowAnalytics(false)} />;
+    return (
+      <>
+        <AnalyticsView onBack={() => setShowAnalytics(false)} />
+        {commandPalette}
+        <KeyboardShortcutsModal
+          isOpen={isShortcutsOpen}
+          onClose={() => setIsShortcutsOpen(false)}
+        />
+      </>
+    );
   }
-
-  const totalSessionSeconds = initialTime + extendedSeconds;
-  const elapsedSeconds = Math.max(0, totalSessionSeconds - timer.timeRemaining);
-  const sessionProgressPercent =
-    totalSessionSeconds > 0 ? Math.min(100, (elapsedSeconds / totalSessionSeconds) * 100) : 0;
-  const canFinishEarly = !timer.isComplete && elapsedSeconds >= 10;
 
   const currentSong = MUSIC_PLAYLIST[currentSongIndex];
   const activeAmbientCount = Object.values(ambientVolumes).filter((v) => v > 0.001).length;
@@ -944,6 +1333,15 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                       <Keyboard className="w-5 h-5" />
                       <span>Shortcuts</span>
                     </button>
+                    <button
+                      onClick={openCommandPalette}
+                      className="flex items-center gap-2 px-4 py-2 bg-amber-900/80 hover:bg-amber-900 text-amber-50 rounded-lg transition-colors duration-200 shadow-lg backdrop-blur-sm focus:outline-none focus:ring-2 focus:ring-amber-200/70 border border-amber-700/70"
+                      aria-label="Open command palette"
+                      title={`Command palette (${paletteShortcutLabel})`}
+                    >
+                      <span className="font-mono text-sm">{paletteShortcutLabel}</span>
+                      <span>Commands</span>
+                    </button>
                   </div>
                 </div>
               </div>
@@ -995,6 +1393,8 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         isOpen={isShortcutsOpen}
         onClose={() => setIsShortcutsOpen(false)}
       />
+
+      {commandPalette}
 
       {/* Song Change Toast */}
       <SongChangeToast />
