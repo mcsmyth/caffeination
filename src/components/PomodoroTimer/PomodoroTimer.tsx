@@ -1335,7 +1335,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                     </button>
                     <button
                       onClick={openCommandPalette}
-                      className="flex items-center gap-2 px-4 py-2 bg-amber-900/80 hover:bg-amber-900 text-amber-50 rounded-lg transition-colors duration-200 shadow-lg backdrop-blur-sm focus:outline-none focus:ring-2 focus:ring-amber-200/70 border border-amber-700/70"
+                      className="flex items-center gap-2 px-4 py-2 bg-gray-800/90 hover:bg-gray-800 text-gray-50 rounded-lg transition-colors duration-200 shadow-lg backdrop-blur-sm focus:outline-none focus:ring-2 focus:ring-white/50 border border-gray-500/70"
                       aria-label="Open command palette"
                       title={`Command palette (${paletteShortcutLabel})`}
                     >

@@ -153,11 +153,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           aria-modal="true"
           aria-labelledby="command-palette-title"
           data-testid="command-palette"
-          className="pointer-events-auto w-full max-w-xl overflow-hidden rounded-xl border-2 border-amber-700/80 bg-[#2b1a12] text-amber-50 shadow-[6px_6px_0_0_rgba(0,0,0,0.55)]"
+          className="pointer-events-auto w-full max-w-xl overflow-hidden rounded-xl border-2 border-gray-500/80 bg-[#1f1f1f] text-gray-50 shadow-[6px_6px_0_0_rgba(0,0,0,0.55)]"
           onKeyDown={handleKeyDown}
         >
-          <div className="flex items-center gap-3 border-b-2 border-amber-800/80 bg-[#3a2418] px-4 py-3">
-            <Search className="h-5 w-5 flex-shrink-0 text-amber-300" aria-hidden="true" />
+          <div className="flex items-center gap-3 border-b-2 border-gray-600/80 bg-[#2a2a2a] px-4 py-3">
+            <Search className="h-5 w-5 flex-shrink-0 text-gray-300" aria-hidden="true" />
             <div className="min-w-0 flex-1">
               <h2 id="command-palette-title" className="sr-only">
                 Command palette
@@ -168,7 +168,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 value={query}
                 onChange={(event) => onQueryChange(event.target.value)}
                 placeholder="Search timer, tasks, music, settings…"
-                className="w-full bg-transparent text-base text-amber-50 placeholder:text-amber-200/50 focus:outline-none"
+                className="w-full bg-transparent text-base text-gray-50 placeholder:text-gray-400 focus:outline-none"
                 aria-label="Search commands"
                 aria-controls="command-palette-list"
                 aria-autocomplete="list"
@@ -177,7 +177,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 data-testid="command-palette-input"
               />
             </div>
-            <kbd className="hidden sm:inline-flex rounded border border-amber-600/70 bg-[#2b1a12] px-2 py-1 font-mono text-xs text-amber-200">
+            <kbd className="hidden sm:inline-flex rounded border border-gray-500/70 bg-[#1f1f1f] px-2 py-1 font-mono text-xs text-gray-200">
               {shortcutLabel}
             </kbd>
           </div>
@@ -190,7 +190,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             className="max-h-[min(24rem,50vh)] overflow-y-auto py-2"
           >
             {visibleCommands.length === 0 ? (
-              <p className="px-4 py-6 text-center text-sm text-amber-200/70">
+              <p className="px-4 py-6 text-center text-sm text-gray-400">
                 No matching café commands.
               </p>
             ) : (
@@ -201,7 +201,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 return (
                   <React.Fragment key={command.id}>
                     {showGroup && (
-                      <div className="px-4 pb-1 pt-2 font-mono text-[10px] uppercase tracking-[0.18em] text-amber-400/80">
+                      <div className="px-4 pb-1 pt-2 font-mono text-[10px] uppercase tracking-[0.18em] text-gray-400">
                         {command.group}
                       </div>
                     )}
@@ -213,8 +213,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                       data-testid={`command-palette-item-${command.id}`}
                       className={`flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors ${
                         selected
-                          ? 'bg-amber-500/25 text-amber-50'
-                          : 'text-amber-100/90 hover:bg-amber-500/10'
+                          ? 'bg-white/15 text-gray-50'
+                          : 'text-gray-200 hover:bg-white/10'
                       }`}
                       onMouseEnter={() => setSelectedIndex(index)}
                       onClick={() => command.run()}
@@ -222,13 +222,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                       <span className="min-w-0">
                         <span className="block truncate text-sm font-semibold">{command.title}</span>
                         {command.description && (
-                          <span className="block truncate text-xs text-amber-200/65">
+                          <span className="block truncate text-xs text-gray-400">
                             {command.description}
                           </span>
                         )}
                       </span>
                       {command.shortcut && (
-                        <kbd className="flex-shrink-0 rounded border border-amber-700/70 bg-[#1d120c] px-1.5 py-0.5 font-mono text-[11px] text-amber-200">
+                        <kbd className="flex-shrink-0 rounded border border-gray-500/70 bg-[#141414] px-1.5 py-0.5 font-mono text-[11px] text-gray-200">
                           {command.shortcut}
                         </kbd>
                       )}
@@ -239,7 +239,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t-2 border-amber-800/80 bg-[#24150e] px-4 py-2 font-mono text-[11px] text-amber-200/75">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t-2 border-gray-600/80 bg-[#171717] px-4 py-2 font-mono text-[11px] text-gray-400">
             <span>↑↓ navigate</span>
             <span>Enter run</span>
             <span>Esc close</span>
