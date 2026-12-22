@@ -1,6 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { usePomodoroTimer } from '../../hooks/usePomodoroTimer';
-import { DEFAULT_PRESETS, minutesToSeconds } from '../../utils/timerUtils';
+import {
+  DEFAULT_PRESETS,
+  formatTime,
+  getDefaultKindForSeconds,
+  minutesToSeconds,
+  SessionKind,
+} from '../../utils/timerUtils';
 import { CoffeeMug } from './CoffeeMug';
 import { TimerDisplay } from './TimerDisplay';
 import { TimerControls } from './TimerControls';
@@ -14,18 +20,67 @@ import { AnalyticsView } from './AnalyticsView';
 import { SongChangeToast } from './SongChangeToast';
 import { SessionSummaryModal } from './SessionSummaryModal';
 import { DailyStatsBar } from './DailyStatsBar';
-import { BarChart3 } from 'lucide-react';
+import { KeyboardShortcutsModal } from './KeyboardShortcutsModal';
+import { CoffeeProgressCup } from './CoffeeProgressCup';
+import {
+  BarChart3,
+  Check,
+  CheckCircle2,
+  CircleDot,
+  Hourglass,
+  Keyboard,
+  Music,
+  Plus,
+  Settings,
+  X,
+} from 'lucide-react';
 import { generateSessionId, logSession } from '../../db/store';
-import { loadTodos, saveTodos } from '../../utils/todoUtils';
+import { formatMinutes, loadTodos, saveTodos, TodoItem } from '../../utils/todoUtils';
+import { sendSessionCompleteNotification } from '../../utils/notificationUtils';
+import { playCompletionChime } from '../../utils/chimeUtils';
+import {
+  AMBIENT_CHANGED_EVENT,
+  ambientSoundEngine,
+  AmbientVolumes,
+  getAmbientVolumes,
+} from '../../utils/ambientSoundEngine';
+import {
+  CYCLE_SETTINGS_CHANGED_EVENT,
+  CycleSettings,
+  getCycleSettings,
+  getMusicVolume,
+  getSelectedSongIndex,
+  getShowProgressCup,
+  MUSIC_VOLUME_CHANGED_EVENT,
+  VISUAL_PREFS_CHANGED_EVENT,
+} from '../../utils/settingsUtils';
+import {
+  getWakeLockEnabled,
+  WAKE_LOCK_CHANGED_EVENT,
+  wakeLockManager,
+} from '../../utils/wakeLockUtils';
+import { MUSIC_PLAYLIST } from '../../config/musicPlaylist';
 
 const ACTIVE_TASK_KEY = 'pomodoro_active_task_id';
-
 const STORAGE_KEY = 'pomodoro_custom_time';
+const MUTE_STORAGE_KEY = 'pomodoro_music_muted';
+const DEFAULT_DOCUMENT_TITLE = 'Caffeination - Pomodoro Timer';
 
 interface PomodoroTimerProps {
   isDarkMode: boolean;
   setIsDarkMode: (isDarkMode: boolean) => void;
 }
+
+const isEditableElement = (target: EventTarget | null): boolean => {
+  if (!target || !(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    target.isContentEditable
+  );
+};
 
 export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsDarkMode }) => {
   // Load saved custom time from localStorage or use default Pomodoro
@@ -53,10 +108,46 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
 
   const [initialTime, setInitialTime] = useState<number>(getInitialTime);
   const [customTime, setCustomTime] = useState<number>(getCustomTime);
+  const [sessionKind, setSessionKind] = useState<SessionKind>(() =>
+    getDefaultKindForSeconds(getInitialTime())
+  );
+  const [lastFocusTime, setLastFocusTime] = useState<number>(() => {
+    const init = getInitialTime();
+    return getDefaultKindForSeconds(init) === 'focus' ? init : DEFAULT_PRESETS.POMODORO;
+  });
+
+  // Cycle & automation state
+  const [cycleSettings, setCycleSettingsState] = useState<CycleSettings>(getCycleSettings);
+  const [completedFocusInCycle, setCompletedFocusInCycle] = useState<number>(0);
+
+  // Audio / ambience / now-playing state
+  const [ambientVolumes, setAmbientVolumesState] = useState<AmbientVolumes>(getAmbientVolumes);
+  const [isAudioMuted, setIsAudioMuted] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(MUTE_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [musicVolume, setMusicVolumeState] = useState<number>(getMusicVolume);
+  const [currentSongIndex, setCurrentSongIndex] = useState<number>(() =>
+    getSelectedSongIndex(MUSIC_PLAYLIST.length)
+  );
+
+  // Overlays & modals
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+  const [isShortcutsOpen, setIsShortcutsOpen] = useState<boolean>(false);
+  const [isTodoPanelOpen, setIsTodoPanelOpen] = useState<boolean>(false);
   const [showAnalytics, setShowAnalytics] = useState<boolean>(false);
-  const [summary, setSummary] = useState<{ duration: number; sessionId: number } | null>(null);
+  const [summary, setSummary] = useState<{
+    duration: number;
+    sessionId: number;
+    kind: SessionKind;
+    suggestedBreakSeconds?: number;
+    suggestedBreakIsLong?: boolean;
+  } | null>(null);
   const [autoStartTick, setAutoStartTick] = useState<number>(0);
+
   const [activeTaskId, setActiveTaskIdState] = useState<string | null>(() => {
     try {
       return localStorage.getItem(ACTIVE_TASK_KEY);
@@ -64,75 +155,241 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       return null;
     }
   });
+  const [activeTask, setActiveTask] = useState<TodoItem | null>(() => {
+    try {
+      const savedId = localStorage.getItem(ACTIVE_TASK_KEY);
+      if (!savedId) return null;
+      const match = loadTodos().find((t) => t.id === savedId && !t.completed);
+      return match ?? null;
+    } catch {
+      return null;
+    }
+  });
+
   const timer = usePomodoroTimer(initialTime);
 
-  const setActiveTaskId = (id: string | null) => {
+  // Track mid-session extensions and early finish overrides
+  const [extendedSeconds, setExtendedSeconds] = useState<number>(0);
+  const extendedSecondsRef = useRef<number>(0);
+  const completedDurationOverrideRef = useRef<number | null>(null);
+  const [wakeLockEnabled, setWakeLockEnabledState] = useState<boolean>(getWakeLockEnabled);
+  const [showProgressCup, setShowProgressCupState] = useState<boolean>(getShowProgressCup);
+
+  // Keep Settings-driven state synced
+  useEffect(() => {
+    const handleCycleChange = (e: Event) => {
+      const custom = e as CustomEvent<CycleSettings>;
+      if (custom.detail) setCycleSettingsState(custom.detail);
+      else setCycleSettingsState(getCycleSettings());
+    };
+    const handleAmbientChange = (e: Event) => {
+      const custom = e as CustomEvent<AmbientVolumes>;
+      if (custom.detail) setAmbientVolumesState(custom.detail);
+      else setAmbientVolumesState(getAmbientVolumes());
+    };
+    const handleMuteChange = (e: Event) => {
+      const custom = e as CustomEvent<{ isMuted: boolean }>;
+      if (custom.detail !== undefined) setIsAudioMuted(custom.detail.isMuted);
+    };
+    const handleSongChange = (e: Event) => {
+      const custom = e as CustomEvent<{ songIndex: number }>;
+      if (custom.detail && typeof custom.detail.songIndex === 'number') {
+        setCurrentSongIndex(custom.detail.songIndex);
+      }
+    };
+    const handleVolumeChange = (e: Event) => {
+      const custom = e as CustomEvent<{ volume: number }>;
+      if (custom.detail && typeof custom.detail.volume === 'number') {
+        setMusicVolumeState(custom.detail.volume);
+      }
+    };
+    const handleWakeLockChange = () => setWakeLockEnabledState(getWakeLockEnabled());
+    const handleVisualPrefsChange = () => setShowProgressCupState(getShowProgressCup());
+
+    window.addEventListener(CYCLE_SETTINGS_CHANGED_EVENT, handleCycleChange);
+    window.addEventListener(AMBIENT_CHANGED_EVENT, handleAmbientChange);
+    window.addEventListener('musicMuteToggled', handleMuteChange);
+    window.addEventListener('selectedSongChanged', handleSongChange);
+    window.addEventListener(MUSIC_VOLUME_CHANGED_EVENT, handleVolumeChange);
+    window.addEventListener(WAKE_LOCK_CHANGED_EVENT, handleWakeLockChange);
+    window.addEventListener(VISUAL_PREFS_CHANGED_EVENT, handleVisualPrefsChange);
+
+    return () => {
+      window.removeEventListener(CYCLE_SETTINGS_CHANGED_EVENT, handleCycleChange);
+      window.removeEventListener(AMBIENT_CHANGED_EVENT, handleAmbientChange);
+      window.removeEventListener('musicMuteToggled', handleMuteChange);
+      window.removeEventListener('selectedSongChanged', handleSongChange);
+      window.removeEventListener(MUSIC_VOLUME_CHANGED_EVENT, handleVolumeChange);
+      window.removeEventListener(WAKE_LOCK_CHANGED_EVENT, handleWakeLockChange);
+      window.removeEventListener(VISUAL_PREFS_CHANGED_EVENT, handleVisualPrefsChange);
+    };
+  }, []);
+
+  // Sync procedural café ambience engine (plays when timer runs or live-previews while Settings is open)
+  useEffect(() => {
+    const shouldPlayAmbience = (timer.isRunning || isSettingsOpen) && !isAudioMuted;
+    ambientSoundEngine.sync(shouldPlayAmbience, ambientVolumes);
+  }, [timer.isRunning, isSettingsOpen, isAudioMuted, ambientVolumes]);
+
+  // Keep screen awake via Wake Lock API while timer runs
+  useEffect(() => {
+    if (!timer.isRunning || !wakeLockEnabled) {
+      void wakeLockManager.release();
+      return;
+    }
+
+    void wakeLockManager.acquire();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void wakeLockManager.acquire();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      void wakeLockManager.release();
+    };
+  }, [timer.isRunning, wakeLockEnabled]);
+
+  useEffect(() => {
+    return () => {
+      ambientSoundEngine.stopAll();
+      void wakeLockManager.release();
+    };
+  }, []);
+
+  const setActiveTaskId = useCallback((id: string | null) => {
     setActiveTaskIdState(id);
     try {
       if (id) localStorage.setItem(ACTIVE_TASK_KEY, id);
       else localStorage.removeItem(ACTIVE_TASK_KEY);
     } catch {}
-  };
+  }, []);
+
+  // Keep activeTask synced with todos and clear activeTaskId if task is completed or deleted
+  useEffect(() => {
+    const syncActiveTask = () => {
+      if (!activeTaskId) {
+        setActiveTask(null);
+        return;
+      }
+      const match = loadTodos().find((t) => t.id === activeTaskId);
+      if (!match || match.completed) {
+        setActiveTask(null);
+        setActiveTaskId(null);
+      } else {
+        setActiveTask(match);
+      }
+    };
+
+    syncActiveTask();
+    window.addEventListener('todosUpdated', syncActiveTask);
+    return () => {
+      window.removeEventListener('todosUpdated', syncActiveTask);
+    };
+  }, [activeTaskId, setActiveTaskId]);
 
   const handleStartTask = (taskId: string) => {
     setActiveTaskId(taskId);
+    if (sessionKind === 'break') {
+      setSessionKind('focus');
+      setInitialTime(lastFocusTime);
+      extendedSecondsRef.current = 0;
+      setExtendedSeconds(0);
+      timer.setTime(lastFocusTime);
+      setAutoStartTick((t) => t + 1);
+      return;
+    }
     if (timer.isComplete || timer.timeRemaining === 0) {
+      extendedSecondsRef.current = 0;
+      setExtendedSeconds(0);
       timer.setTime(initialTime);
     }
     timer.start();
   };
 
   // Track when the current session started so we can log it on completion
-  const sessionStartedAtRef = React.useRef<number | null>(null);
-  const loggedSessionIdRef = React.useRef<number>(-1);
+  const sessionStartedAtRef = useRef<number | null>(null);
+  const loggedSessionIdRef = useRef<number>(-1);
 
   useEffect(() => {
     if (timer.sessionId > 0 && timer.sessionId !== loggedSessionIdRef.current) {
       sessionStartedAtRef.current = Date.now();
+      extendedSecondsRef.current = 0;
+      setExtendedSeconds(0);
+      completedDurationOverrideRef.current = null;
     }
   }, [timer.sessionId]);
 
-  // Capture completed session details once when timer hits complete
+  const handleExtendSession = useCallback(() => {
+    const extra = 5 * 60;
+    extendedSecondsRef.current += extra;
+    setExtendedSeconds((prev) => prev + extra);
+    timer.addTime(extra);
+  }, [timer]);
+
+  const handleFinishEarly = useCallback(() => {
+    const totalPlanned = initialTime + extendedSecondsRef.current;
+    const elapsed = Math.max(1, totalPlanned - timer.timeRemaining);
+    completedDurationOverrideRef.current = elapsed;
+    timer.completeNow();
+  }, [initialTime, timer]);
+
+  const handleReset = useCallback(() => {
+    extendedSecondsRef.current = 0;
+    setExtendedSeconds(0);
+    completedDurationOverrideRef.current = null;
+    timer.reset();
+  }, [timer]);
+
+  const handleCompleteActiveTask = () => {
+    if (!activeTask) return;
+    const now = Date.now();
+    const elapsedSeconds =
+      timer.isRunning && sessionStartedAtRef.current
+        ? Math.max(1, Math.floor((now - sessionStartedAtRef.current) / 1000))
+        : undefined;
+
+    const updated = loadTodos().map((t) =>
+      t.id === activeTask.id
+        ? {
+            ...t,
+            completed: true,
+            completedAt: now,
+            sessionId: timer.isRunning ? timer.sessionId : undefined,
+            timeSpent: elapsedSeconds ?? t.timeSpent,
+          }
+        : t
+    );
+    saveTodos(updated);
+    setActiveTaskId(null);
+  };
+
+  // Live browser tab title with countdown and active task
   useEffect(() => {
-    if (timer.isComplete && !summary) {
-      setSummary({ duration: initialTime, sessionId: timer.sessionId });
-
-      // Log the session to IndexedDB (only once per sessionId)
-      if (timer.sessionId !== loggedSessionIdRef.current && sessionStartedAtRef.current) {
-        const endedAt = Date.now();
-        const startedAt = sessionStartedAtRef.current;
-        const taskIds = loadTodos()
-          .filter((t) => t.completed && t.sessionId === timer.sessionId)
-          .map((t) => t.id);
-        // Sessions ≤5 minutes are treated as breaks for analytics purposes
-        const kind: 'focus' | 'break' = initialTime <= 5 * 60 ? 'break' : 'focus';
-        void logSession({
-          id: generateSessionId(),
-          startedAt,
-          endedAt,
-          durationSeconds: initialTime,
-          completed: true,
-          taskIds: taskIds.length > 0 ? taskIds : undefined,
-          kind,
-        });
-        loggedSessionIdRef.current = timer.sessionId;
-
-        // Add focus minutes to the active task (focus sessions only)
-        if (kind === 'focus' && activeTaskId) {
-          const minutesToAdd = Math.round(initialTime / 60);
-          const current = loadTodos();
-          const updated = current.map((t) =>
-            t.id === activeTaskId
-              ? { ...t, minutesAccumulated: (t.minutesAccumulated ?? 0) + minutesToAdd }
-              : t
-          );
-          saveTodos(updated);
-        }
-      }
+    if (timer.isRunning) {
+      const timeStr = formatTime(timer.timeRemaining);
+      const label =
+        sessionKind === 'break'
+          ? 'Break'
+          : activeTask
+            ? activeTask.text
+            : 'Focus';
+      document.title = `${timeStr} · ${label} — Caffeination`;
+    } else if (timer.isComplete) {
+      document.title = "Time's up! ☕ — Caffeination";
+    } else {
+      document.title = DEFAULT_DOCUMENT_TITLE;
     }
-  }, [timer.isComplete, timer.sessionId, initialTime, summary, activeTaskId]);
 
-  // Start the timer after a break-initiated time change has propagated
+    return () => {
+      document.title = DEFAULT_DOCUMENT_TITLE;
+    };
+  }, [timer.isRunning, timer.isComplete, timer.timeRemaining, sessionKind, activeTask]);
+
+  // Start the timer after a break/focus-initiated time change has propagated
   useEffect(() => {
     if (autoStartTick > 0) {
       timer.start();
@@ -140,76 +397,254 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoStartTick]);
 
-  const handleStartBreak = (breakSeconds: number) => {
+  const handleStartBreak = useCallback(
+    (breakSeconds: number) => {
+      setSummary(null);
+      setSessionKind('break');
+      setInitialTime(breakSeconds);
+      extendedSecondsRef.current = 0;
+      setExtendedSeconds(0);
+      completedDurationOverrideRef.current = null;
+      timer.setTime(breakSeconds);
+      setAutoStartTick((t) => t + 1);
+    },
+    [timer]
+  );
+
+  const handleStartFocus = useCallback(() => {
     setSummary(null);
-    setInitialTime(breakSeconds);
-    timer.setTime(breakSeconds);
+    setSessionKind('focus');
+    setInitialTime(lastFocusTime);
+    extendedSecondsRef.current = 0;
+    setExtendedSeconds(0);
+    completedDurationOverrideRef.current = null;
+    timer.setTime(lastFocusTime);
     setAutoStartTick((t) => t + 1);
-  };
+  }, [lastFocusTime, timer]);
 
-  // Reusable AudioContext to prevent memory leaks
-  const audioContextRef = React.useRef<AudioContext | null>(null);
-
-  // Initialize AudioContext once
+  // Capture completed session details once when timer hits complete
   useEffect(() => {
-    return () => {
-      // Cleanup AudioContext on unmount
-      if (audioContextRef.current) {
-        audioContextRef.current.close();
-        audioContextRef.current = null;
+    if (timer.isComplete && !summary && timer.sessionId !== loggedSessionIdRef.current) {
+      const effectiveDuration =
+        completedDurationOverrideRef.current ?? initialTime + extendedSecondsRef.current;
+      completedDurationOverrideRef.current = null;
+      extendedSecondsRef.current = 0;
+      setExtendedSeconds(0);
+
+      // Play selectable completion chime
+      playCompletionChime();
+
+      // Log the session to IndexedDB before updating cycle / opening summary
+      if (sessionStartedAtRef.current) {
+        const endedAt = Date.now();
+        const startedAt = sessionStartedAtRef.current;
+        const taskIds = loadTodos()
+          .filter((t) => t.completed && t.sessionId === timer.sessionId)
+          .map((t) => t.id);
+
+        void logSession({
+          id: generateSessionId(),
+          startedAt,
+          endedAt,
+          durationSeconds: effectiveDuration,
+          completed: true,
+          taskIds: taskIds.length > 0 ? taskIds : undefined,
+          kind: sessionKind,
+        });
+        loggedSessionIdRef.current = timer.sessionId;
+
+        // Add focus minutes to the active task (focus sessions only)
+        if (sessionKind === 'focus' && activeTaskId) {
+          const minutesToAdd = Math.max(1, Math.round(effectiveDuration / 60));
+          const current = loadTodos();
+          const updated = current.map((t) =>
+            t.id === activeTaskId && !t.completed
+              ? { ...t, minutesAccumulated: (t.minutesAccumulated ?? 0) + minutesToAdd }
+              : t
+          );
+          saveTodos(updated);
+        }
+
+        // Send optional desktop notification
+        sendSessionCompleteNotification(sessionKind, effectiveDuration, activeTask?.text);
+      } else {
+        loggedSessionIdRef.current = timer.sessionId;
       }
-    };
-  }, []);
 
-  // Play notification sound when timer completes
-  useEffect(() => {
-    if (timer.isComplete) {
-      // Create AudioContext lazily on first use
-      if (!audioContextRef.current) {
-        audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
+      if (sessionKind === 'focus') {
+        const nextCount =
+          completedFocusInCycle >= cycleSettings.sessionsPerCycle
+            ? 1
+            : completedFocusInCycle + 1;
+        const isLongBreakDue = nextCount >= cycleSettings.sessionsPerCycle;
+        const suggestedBreakSeconds = isLongBreakDue
+          ? DEFAULT_PRESETS.MEDIUM_BREAK
+          : DEFAULT_PRESETS.SHORT_BREAK;
+
+        setCompletedFocusInCycle(nextCount);
+
+        if (cycleSettings.autoStartBreaks) {
+          handleStartBreak(suggestedBreakSeconds);
+          return;
+        }
+
+        setSummary({
+          duration: effectiveDuration,
+          sessionId: timer.sessionId,
+          kind: 'focus',
+          suggestedBreakSeconds,
+          suggestedBreakIsLong: isLongBreakDue,
+        });
+      } else {
+        // Break completed — reset cycle counter if a long break just finished
+        if (completedFocusInCycle >= cycleSettings.sessionsPerCycle) {
+          setCompletedFocusInCycle(0);
+        }
+
+        if (cycleSettings.autoStartFocus) {
+          handleStartFocus();
+          return;
+        }
+
+        setSummary({
+          duration: effectiveDuration,
+          sessionId: timer.sessionId,
+          kind: 'break',
+        });
       }
-
-      const audioContext = audioContextRef.current;
-      const oscillator = audioContext.createOscillator();
-      const gainNode = audioContext.createGain();
-
-      oscillator.connect(gainNode);
-      gainNode.connect(audioContext.destination);
-
-      oscillator.frequency.value = 800;
-      oscillator.type = 'sine';
-
-      gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
-      gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.5);
-
-      oscillator.start(audioContext.currentTime);
-      oscillator.stop(audioContext.currentTime + 0.5);
-
-      // Disconnect nodes after sound completes to free memory
-      setTimeout(() => {
-        oscillator.disconnect();
-        gainNode.disconnect();
-      }, 600);
     }
-  }, [timer.isComplete]);
+  }, [
+    timer.isComplete,
+    timer.sessionId,
+    initialTime,
+    summary,
+    activeTaskId,
+    activeTask,
+    sessionKind,
+    completedFocusInCycle,
+    cycleSettings,
+    handleStartBreak,
+    handleStartFocus,
+  ]);
 
-  const handlePresetSelect = (seconds: number) => {
+  const handlePresetSelect = (seconds: number, kind?: SessionKind) => {
+    const resolvedKind = kind ?? getDefaultKindForSeconds(seconds);
+    setSessionKind(resolvedKind);
+    if (resolvedKind === 'focus') {
+      setLastFocusTime(seconds);
+    }
     setInitialTime(seconds);
+    extendedSecondsRef.current = 0;
+    setExtendedSeconds(0);
+    completedDurationOverrideRef.current = null;
     timer.setTime(seconds);
   };
 
   const handleCustomTimeSet = (seconds: number) => {
+    setSessionKind('focus');
+    setLastFocusTime(seconds);
     setInitialTime(seconds);
     setCustomTime(seconds);
+    extendedSecondsRef.current = 0;
+    setExtendedSeconds(0);
+    completedDurationOverrideRef.current = null;
     timer.setTime(seconds);
     // Save to localStorage
     localStorage.setItem(STORAGE_KEY, seconds.toString());
   };
 
+  // Global keyboard shortcuts
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isEditableElement(e.target)) return;
+
+      if (e.key === 'Escape') {
+        if (isShortcutsOpen) {
+          setIsShortcutsOpen(false);
+        } else if (summary !== null) {
+          setSummary(null);
+        } else if (isSettingsOpen) {
+          setIsSettingsOpen(false);
+        } else if (isTodoPanelOpen) {
+          setIsTodoPanelOpen(false);
+        } else if (showAnalytics) {
+          setShowAnalytics(false);
+        }
+        return;
+      }
+
+      if (showAnalytics) return;
+
+      if (e.key === '?') {
+        e.preventDefault();
+        setIsShortcutsOpen((prev) => !prev);
+        return;
+      }
+
+      if (isShortcutsOpen || summary !== null) return;
+
+      const lower = e.key.toLowerCase();
+
+      if (e.code === 'Space' || e.key === ' ') {
+        e.preventDefault();
+        if (timer.isRunning) timer.pause();
+        else timer.start();
+      } else if (lower === 'r') {
+        e.preventDefault();
+        handleReset();
+      } else if (lower === 'm') {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent('musicMuteToggleRequested'));
+      } else if (lower === 'n') {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent('musicSkipRequested'));
+      } else if (lower === 's') {
+        e.preventDefault();
+        setIsSettingsOpen((prev) => !prev);
+      } else if (lower === 't' && timer.isRunning) {
+        e.preventDefault();
+        setIsTodoPanelOpen((prev) => !prev);
+      } else if ((e.key === '+' || e.key === '=') && timer.isRunning) {
+        e.preventDefault();
+        handleExtendSession();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [
+    timer,
+    handleReset,
+    handleExtendSession,
+    isSettingsOpen,
+    isShortcutsOpen,
+    isTodoPanelOpen,
+    showAnalytics,
+    summary,
+  ]);
+
   // Show analytics view if requested
   if (showAnalytics) {
     return <AnalyticsView onBack={() => setShowAnalytics(false)} />;
   }
+
+  const totalSessionSeconds = initialTime + extendedSeconds;
+  const elapsedSeconds = Math.max(0, totalSessionSeconds - timer.timeRemaining);
+  const sessionProgressPercent =
+    totalSessionSeconds > 0 ? Math.min(100, (elapsedSeconds / totalSessionSeconds) * 100) : 0;
+  const canFinishEarly = !timer.isComplete && elapsedSeconds >= 10;
+
+  const currentSong = MUSIC_PLAYLIST[currentSongIndex];
+  const activeAmbientCount = Object.values(ambientVolumes).filter((v) => v > 0.001).length;
+  const showNowPlaying =
+    timer.isRunning &&
+    !isAudioMuted &&
+    ((musicVolume > 0 && currentSong) || activeAmbientCount > 0);
+
+  const cycleDots = Array.from({ length: cycleSettings.sessionsPerCycle }, (_, i) => i < completedFocusInCycle);
 
   return (
     <>
@@ -219,12 +654,83 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           {/* When timer is running - Centered layout */}
           {timer.isRunning && (
             <>
-              {/* Mode Selector - Top Center */}
-              <div className="absolute top-5 left-1/2 transform -translate-x-1/2 z-20">
+              {/* Animated Coffee Brew Progress Cup - Top Right */}
+              {showProgressCup && (
+                <div className="fixed top-4 right-4 z-20">
+                  <CoffeeProgressCup
+                    progressPercent={sessionProgressPercent}
+                    sessionKind={sessionKind}
+                    isRunning={timer.isRunning}
+                  />
+                </div>
+              )}
+
+              {/* Mode Selector + Cycle Dots + Active Task Banner - Top Center */}
+              <div className="absolute top-5 left-1/2 transform -translate-x-1/2 z-20 flex flex-col items-center gap-2.5 w-full max-w-md px-4">
                 <ModeSelector
                   selectedTime={initialTime}
+                  selectedKind={sessionKind}
                   onSelectPreset={handlePresetSelect}
                 />
+
+                {/* Pomodoro Cycle Progress Dots */}
+                <div
+                  className="flex items-center gap-2 px-3 py-1 rounded-full bg-black/35 backdrop-blur-sm text-white/90 text-xs"
+                  title={`Cycle progress: ${completedFocusInCycle} of ${cycleSettings.sessionsPerCycle} focus sessions before long break`}
+                >
+                  <div className="flex items-center gap-1.5" aria-hidden="true">
+                    {cycleDots.map((filled, idx) => (
+                      <span
+                        key={idx}
+                        className={`w-2 h-2 rounded-full transition-colors ${
+                          filled ? 'bg-amber-400 shadow-sm' : 'bg-white/35'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                  <span className="tabular-nums font-medium">
+                    {completedFocusInCycle}/{cycleSettings.sessionsPerCycle}
+                  </span>
+                </div>
+
+                {/* Active Task Banner during Focus Session */}
+                {sessionKind === 'focus' && activeTask && (
+                  <div
+                    className="flex items-center gap-2.5 max-w-full px-4 py-2 rounded-full bg-black/55 backdrop-blur-md border border-white/25 text-white shadow-xl"
+                    role="status"
+                    aria-label={`Focusing on ${activeTask.text}`}
+                  >
+                    <CircleDot className="w-4 h-4 text-amber-400 animate-pulse flex-shrink-0" />
+                    <span className="text-sm font-medium truncate">{activeTask.text}</span>
+                    {((activeTask.minutesAccumulated ?? 0) > 0 ||
+                      (activeTask.timeEstimateMinutes ?? 0) > 0) && (
+                      <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/15 text-xs font-medium tabular-nums flex-shrink-0">
+                        <Hourglass className="w-3 h-3" />
+                        {formatMinutes(activeTask.minutesAccumulated ?? 0)}
+                        {(activeTask.timeEstimateMinutes ?? 0) > 0 &&
+                          ` / ${formatMinutes(activeTask.timeEstimateMinutes!)}`}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleCompleteActiveTask}
+                      className="p-1 rounded-full hover:bg-green-500/30 text-green-300 hover:text-green-200 transition-colors flex-shrink-0"
+                      title="Mark task complete"
+                      aria-label={`Mark "${activeTask.text}" complete`}
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTaskId(null)}
+                      className="p-1 rounded-full hover:bg-white/20 text-white/75 hover:text-white transition-colors flex-shrink-0"
+                      title="Unpin active task"
+                      aria-label="Unpin active task"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Timer Display - Centered */}
@@ -236,18 +742,64 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                 />
               </div>
 
-              {/* Timer Controls - Below Timer */}
-              <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 z-20" style={{ marginTop: '180px' }}>
+              {/* Timer Controls + Mid-Session Actions - Below Timer */}
+              <div
+                className="absolute top-1/2 left-1/2 transform -translate-x-1/2 z-20 flex flex-col items-center gap-3"
+                style={{ marginTop: '170px' }}
+              >
                 <TimerControls
                   isRunning={timer.isRunning}
                   isComplete={timer.isComplete}
                   onStart={timer.start}
                   onPause={timer.pause}
-                  onReset={timer.reset}
+                  onReset={handleReset}
                   overlay={true}
                   sessionId={timer.sessionId}
                 />
+
+                {/* Mid-Session Quick Actions (+5m / Finish & Log) */}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleExtendSession}
+                    className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-black/50 hover:bg-black/70 text-white text-xs font-medium border border-white/20 backdrop-blur-md transition-colors shadow-lg"
+                    title="Add 5 minutes (+)"
+                    aria-label="Add 5 minutes to timer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>5 min</span>
+                  </button>
+                  {canFinishEarly && (
+                    <button
+                      type="button"
+                      onClick={handleFinishEarly}
+                      className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-emerald-600/80 hover:bg-emerald-600 text-white text-xs font-medium border border-white/20 backdrop-blur-md transition-colors shadow-lg"
+                      title="Finish session now and log elapsed time"
+                      aria-label="Finish session early and log time"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Finish &amp; log</span>
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {/* Subtle Now Playing Pill - Bottom Left */}
+              {showNowPlaying && (
+                <div className="fixed bottom-4 left-4 z-20 flex items-center gap-2 px-3.5 py-2 rounded-full bg-black/45 backdrop-blur-md border border-white/20 text-white/95 text-xs shadow-lg max-w-xs">
+                  <Music className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                  <span className="truncate font-medium">
+                    {musicVolume > 0 && currentSong
+                      ? currentSong.title || currentSong.filename
+                      : 'Café Ambience'}
+                  </span>
+                  {musicVolume > 0 && activeAmbientCount > 0 && (
+                    <span className="text-white/70 flex-shrink-0">
+                      +{activeAmbientCount} ambience
+                    </span>
+                  )}
+                </div>
+              )}
             </>
           )}
 
@@ -272,7 +824,28 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                   <p className="text-white text-lg drop-shadow-md mb-4" style={{ textShadow: '0 2px 10px rgba(0, 0, 0, 0.7)' }}>
                     Stay focused in your workflow with a cup of coffee (or matcha), some lofi jazz, and some coffee shop vibes.
                   </p>
-                  <DailyStatsBar />
+                  <div className="flex flex-col items-center gap-2.5">
+                    <DailyStatsBar />
+                    {/* Cycle progress indicator */}
+                    <div
+                      className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-black/35 backdrop-blur-sm text-white/90 text-xs"
+                      title={`Long break after ${cycleSettings.sessionsPerCycle} focus sessions`}
+                    >
+                      <div className="flex items-center gap-1.5" aria-hidden="true">
+                        {cycleDots.map((filled, idx) => (
+                          <span
+                            key={idx}
+                            className={`w-2 h-2 rounded-full transition-colors ${
+                              filled ? 'bg-amber-400' : 'bg-white/35'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                      <span className="font-medium tabular-nums">
+                        Cycle {completedFocusInCycle}/{cycleSettings.sessionsPerCycle}
+                      </span>
+                    </div>
+                  </div>
                 </div>
 
                 {/* Content Container with semi-transparent background */}
@@ -287,22 +860,45 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                   </div>
 
                   {/* Timer Controls */}
-                  <div className="mb-6">
+                  <div className="mb-4">
                     <TimerControls
                       isRunning={timer.isRunning}
                       isComplete={timer.isComplete}
                       onStart={timer.start}
                       onPause={timer.pause}
-                      onReset={timer.reset}
+                      onReset={handleReset}
                       overlay={true}
                       sessionId={timer.sessionId}
                     />
                   </div>
 
+                  {/* Paused mid-session actions */}
+                  {canFinishEarly && (
+                    <div className="flex justify-center gap-2 mb-6">
+                      <button
+                        type="button"
+                        onClick={handleExtendSession}
+                        className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-black/50 hover:bg-black/70 text-white text-xs font-medium border border-white/25 backdrop-blur-sm transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>+5 min</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleFinishEarly}
+                        className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-emerald-600/85 hover:bg-emerald-600 text-white text-xs font-medium border border-white/25 backdrop-blur-sm transition-colors"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Finish &amp; log ({Math.max(1, Math.round(elapsedSeconds / 60))}m)</span>
+                      </button>
+                    </div>
+                  )}
+
                   {/* Timer Presets */}
                   <div className="mb-8">
                     <TimerPresets
                       selectedTime={initialTime}
+                      selectedKind={sessionKind}
                       onSelectPreset={handlePresetSelect}
                       onSetCustomTime={handleCustomTimeSet}
                       customTime={customTime}
@@ -317,12 +913,20 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                       isTimerActive={timer.isRunning}
                       activeTaskId={activeTaskId}
                       onStartTask={handleStartTask}
+                      onClearActiveTask={() => setActiveTaskId(null)}
                     />
                   </div>
 
-                  {/* Settings and Analytics Buttons */}
-                  <div className="flex justify-center gap-4 pb-8">
-                    <SettingsButton onClick={() => setIsSettingsOpen(true)} overlay={true} />
+                  {/* Settings, Analytics, and Shortcuts Buttons */}
+                  <div className="flex flex-wrap justify-center gap-3 pb-8">
+                    <button
+                      onClick={() => setIsSettingsOpen(true)}
+                      className="flex items-center gap-2 px-4 py-2 bg-white/90 hover:bg-white text-gray-900 rounded-lg transition-colors duration-200 shadow-lg backdrop-blur-sm focus:outline-none focus:ring-2 focus:ring-white/50"
+                      aria-label="Open settings"
+                    >
+                      <Settings className="w-5 h-5" />
+                      <span>Settings</span>
+                    </button>
                     <button
                       onClick={() => setShowAnalytics(true)}
                       className="flex items-center gap-2 px-4 py-2 bg-white/90 hover:bg-white text-gray-900 rounded-lg transition-colors duration-200 shadow-lg backdrop-blur-sm focus:outline-none focus:ring-2 focus:ring-white/50"
@@ -330,6 +934,15 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                     >
                       <BarChart3 className="w-5 h-5" />
                       <span>Analytics</span>
+                    </button>
+                    <button
+                      onClick={() => setIsShortcutsOpen(true)}
+                      className="flex items-center gap-2 px-4 py-2 bg-white/90 hover:bg-white text-gray-900 rounded-lg transition-colors duration-200 shadow-lg backdrop-blur-sm focus:outline-none focus:ring-2 focus:ring-white/50"
+                      aria-label="Keyboard shortcuts"
+                      title="Keyboard shortcuts (?)"
+                    >
+                      <Keyboard className="w-5 h-5" />
+                      <span>Shortcuts</span>
                     </button>
                   </div>
                 </div>
@@ -347,11 +960,26 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
             isTimerActive={timer.isRunning}
             activeTaskId={activeTaskId}
             onStartTask={handleStartTask}
+            onClearActiveTask={() => setActiveTaskId(null)}
+            isOpen={isTodoPanelOpen}
+            onOpenChange={setIsTodoPanelOpen}
           />
         )}
 
-        {/* Settings Button - bottom-right corner */}
-        <SettingsButton onClick={() => setIsSettingsOpen(true)} overlay={true} />
+        {/* Floating shortcuts & settings controls in full-screen running mode */}
+        {timer.isRunning && (
+          <>
+            <button
+              onClick={() => setIsShortcutsOpen(true)}
+              className="fixed bottom-4 right-20 z-20 p-3 rounded-full bg-black/20 backdrop-blur-md hover:bg-black/30 text-white border border-white/20 focus:outline-none focus:ring-2 focus:ring-white/50 transition-all duration-200 shadow-lg hover:scale-110"
+              aria-label="Keyboard shortcuts"
+              title="Keyboard shortcuts (?)"
+            >
+              <Keyboard className="w-6 h-6" />
+            </button>
+            <SettingsButton onClick={() => setIsSettingsOpen(true)} overlay={true} />
+          </>
+        )}
       </div>
 
       {/* Settings Panel */}
@@ -362,16 +990,26 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         setIsDarkMode={setIsDarkMode}
       />
 
+      {/* Keyboard Shortcuts Modal */}
+      <KeyboardShortcutsModal
+        isOpen={isShortcutsOpen}
+        onClose={() => setIsShortcutsOpen(false)}
+      />
+
       {/* Song Change Toast */}
       <SongChangeToast />
 
-      {/* Session Summary Modal — shown when a focus session completes */}
+      {/* Session Summary Modal — shown when a focus or break session completes */}
       <SessionSummaryModal
         isOpen={summary !== null}
         sessionDurationSeconds={summary?.duration ?? 0}
         sessionId={summary?.sessionId ?? 0}
+        sessionKind={summary?.kind ?? 'focus'}
+        suggestedBreakSeconds={summary?.suggestedBreakSeconds}
+        suggestedBreakIsLong={summary?.suggestedBreakIsLong}
         onClose={() => setSummary(null)}
         onStartBreak={handleStartBreak}
+        onStartFocus={handleStartFocus}
       />
     </>
   );

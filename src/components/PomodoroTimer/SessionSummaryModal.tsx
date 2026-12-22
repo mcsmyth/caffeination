@@ -1,20 +1,25 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Coffee, Flame, Target, CheckCircle2 } from 'lucide-react';
+import { X, Coffee, Flame, Target, CheckCircle2, Play } from 'lucide-react';
 import { loadTodos } from '../../utils/todoUtils';
 import { getStreakData } from '../../utils/streakUtils';
 import { getDailyGoalMinutes, getTodayFocusSeconds } from '../../utils/goalsUtils';
-import { secondsToMinutes } from '../../utils/timerUtils';
+import { secondsToMinutes, SessionKind } from '../../utils/timerUtils';
 
 interface SessionSummaryModalProps {
   isOpen: boolean;
   sessionDurationSeconds: number;
   sessionId: number;
+  sessionKind?: SessionKind;
+  suggestedBreakSeconds?: number;
+  suggestedBreakIsLong?: boolean;
   onClose: () => void;
   onStartBreak: (breakSeconds: number) => void;
+  onStartFocus?: () => void;
 }
 
 const formatDuration = (seconds: number): string => {
   const mins = Math.floor(seconds / 60);
+  if (mins === 0) return `${seconds}s`;
   if (mins < 60) return `${mins} min`;
   const h = Math.floor(mins / 60);
   const m = mins % 60;
@@ -25,8 +30,12 @@ export const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
   isOpen,
   sessionDurationSeconds,
   sessionId,
+  sessionKind = 'focus',
+  suggestedBreakSeconds,
+  suggestedBreakIsLong = false,
   onClose,
   onStartBreak,
+  onStartFocus,
 }) => {
   const [snapshot, setSnapshot] = useState(() => ({
     streak: getStreakData(),
@@ -42,7 +51,7 @@ export const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
         goalMinutes: getDailyGoalMinutes(),
       });
     }
-  }, [isOpen]);
+  }, [isOpen, sessionId]);
 
   const sessionTasks = useMemo(() => {
     if (!isOpen) return [];
@@ -53,14 +62,18 @@ export const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
 
   if (!isOpen) return null;
 
+  const isBreak = sessionKind === 'break';
   const sessionMinutes = secondsToMinutes(sessionDurationSeconds);
   const goalSeconds = snapshot.goalMinutes * 60;
   const goalPct = Math.min(100, Math.round((snapshot.todayFocus / goalSeconds) * 100));
   const goalReached = snapshot.todayFocus >= goalSeconds;
 
   const isShortSession = sessionMinutes <= 15;
-  const suggestedBreak = isShortSession ? 3 * 60 : 5 * 60;
-  const suggestedBreakLabel = isShortSession ? '3 min break' : '5 min break';
+  const suggestedBreak = suggestedBreakSeconds ?? (isShortSession ? 3 * 60 : 5 * 60);
+  const suggestedBreakMins = Math.max(1, Math.round(suggestedBreak / 60));
+  const suggestedBreakLabel = suggestedBreakIsLong
+    ? `${suggestedBreakMins} min long break`
+    : `${suggestedBreakMins} min break`;
 
   return (
     <>
@@ -71,7 +84,11 @@ export const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
       />
       <div className="fixed inset-0 z-[70] flex items-center justify-center px-4 pointer-events-none">
         <div className="pointer-events-auto w-full max-w-md bg-white dark:bg-gray-900 rounded-2xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-          <div className="relative bg-gradient-to-br from-amber-500 to-orange-600 px-6 py-5 text-white">
+          <div
+            className={`relative bg-gradient-to-br px-6 py-5 text-white ${
+              isBreak ? 'from-blue-500 to-indigo-600' : 'from-amber-500 to-orange-600'
+            }`}
+          >
             <button
               onClick={onClose}
               className="absolute top-3 right-3 p-1.5 rounded-lg hover:bg-white/20 transition-colors"
@@ -81,10 +98,12 @@ export const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
             </button>
             <div className="flex items-center gap-2 text-2xl font-bold">
               <Coffee className="w-6 h-6" />
-              Session Complete!
+              {isBreak ? 'Break Complete!' : 'Session Complete!'}
             </div>
             <p className="text-white/90 text-sm mt-1">
-              You focused for {formatDuration(sessionDurationSeconds)}.
+              {isBreak
+                ? `You rested for ${formatDuration(sessionDurationSeconds)}. Ready to jump back in?`
+                : `You focused for ${formatDuration(sessionDurationSeconds)}.`}
             </p>
           </div>
 
@@ -155,12 +174,22 @@ export const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
             )}
 
             <div className="flex gap-2 pt-1">
-              <button
-                onClick={() => onStartBreak(suggestedBreak)}
-                className="flex-1 px-4 py-2.5 bg-amber-500 hover:bg-amber-600 text-white font-medium rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-amber-400"
-              >
-                Take a {suggestedBreakLabel}
-              </button>
+              {isBreak && onStartFocus ? (
+                <button
+                  onClick={onStartFocus}
+                  className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-blue-400"
+                >
+                  <Play className="w-4 h-4" fill="currentColor" />
+                  Start Focus Session
+                </button>
+              ) : (
+                <button
+                  onClick={() => onStartBreak(suggestedBreak)}
+                  className="flex-1 px-4 py-2.5 bg-amber-500 hover:bg-amber-600 text-white font-medium rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-amber-400"
+                >
+                  Take a {suggestedBreakLabel}
+                </button>
+              )}
               <button
                 onClick={onClose}
                 className="px-4 py-2.5 bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 font-medium rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-gray-400"

@@ -1,4 +1,4 @@
-import { loadTodos } from './todoUtils';
+import { getUnifiedFocusEntries } from './focusStatsUtils';
 
 const DAILY_GOAL_KEY = 'pomodoro_daily_goal_minutes';
 const DEFAULT_DAILY_GOAL_MINUTES = 120;
@@ -35,16 +35,9 @@ const isToday = (timestamp: number): boolean => {
 };
 
 export const getTodayFocusSeconds = (): number => {
-  const todos = loadTodos();
-  return todos.reduce((total, todo) => {
-    if (
-      todo.completed &&
-      todo.timeSpent &&
-      todo.timeSpent > 0 &&
-      todo.completedAt &&
-      isToday(todo.completedAt)
-    ) {
-      return total + todo.timeSpent;
+  return getUnifiedFocusEntries().reduce((total, entry) => {
+    if (isToday(entry.timestamp)) {
+      return total + entry.durationSeconds;
     }
     return total;
   }, 0);

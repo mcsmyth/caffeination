@@ -1,4 +1,11 @@
-import { calculateFillPercentage, formatTime, minutesToSeconds, secondsToMinutes } from './timerUtils';
+import {
+  calculateFillPercentage,
+  DEFAULT_PRESETS,
+  formatTime,
+  getDefaultKindForSeconds,
+  minutesToSeconds,
+  secondsToMinutes,
+} from './timerUtils';
 
 describe('timerUtils', () => {
   describe('formatTime', () => {
@@ -39,6 +46,19 @@ describe('timerUtils', () => {
 
     it('handles zero initial time gracefully', () => {
       expect(calculateFillPercentage(10, 0)).toBe(0);
+    });
+  });
+
+  describe('getDefaultKindForSeconds', () => {
+    it('classifies short and medium break presets as break', () => {
+      expect(getDefaultKindForSeconds(DEFAULT_PRESETS.SHORT_BREAK)).toBe('break');
+      expect(getDefaultKindForSeconds(DEFAULT_PRESETS.MEDIUM_BREAK)).toBe('break');
+    });
+
+    it('classifies pomodoro, extended, and custom durations as focus', () => {
+      expect(getDefaultKindForSeconds(DEFAULT_PRESETS.POMODORO)).toBe('focus');
+      expect(getDefaultKindForSeconds(DEFAULT_PRESETS.EXTENDED)).toBe('focus');
+      expect(getDefaultKindForSeconds(minutesToSeconds(45))).toBe('focus');
     });
   });
 });

@@ -58,3 +58,12 @@ export const DEFAULT_PRESETS_MINUTES = {
   EXTENDED: 30,
 };
 
+export type SessionKind = 'focus' | 'break';
+
+export const getDefaultKindForSeconds = (seconds: number): SessionKind => {
+  if (seconds === DEFAULT_PRESETS.SHORT_BREAK || seconds === DEFAULT_PRESETS.MEDIUM_BREAK) {
+    return 'break';
+  }
+  return 'focus';
+};
+

@@ -1,15 +1,17 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { DEFAULT_PRESETS_MINUTES, minutesToSeconds, secondsToMinutes } from '../../utils/timerUtils';
+import { DEFAULT_PRESETS_MINUTES, minutesToSeconds, secondsToMinutes, SessionKind } from '../../utils/timerUtils';
 
 interface TimerPresetsProps {
   selectedTime: number; // in seconds
-  onSelectPreset: (seconds: number) => void;
+  selectedKind?: SessionKind;
+  onSelectPreset: (seconds: number, kind?: SessionKind) => void;
   onSetCustomTime: (seconds: number) => void;
   customTime: number; // in seconds
 }
 
 export const TimerPresets: React.FC<TimerPresetsProps> = ({ 
-  selectedTime, 
+  selectedTime,
+  selectedKind,
   onSelectPreset,
   onSetCustomTime,
   customTime,
@@ -29,11 +31,11 @@ export const TimerPresets: React.FC<TimerPresetsProps> = ({
     }
   }, [isEditingCustom]);
 
-  const presets = [
-    { label: 'Short Break', minutes: DEFAULT_PRESETS_MINUTES.SHORT_BREAK, color: 'bg-blue-500 hover:bg-blue-600' },
-    { label: 'Medium Break', minutes: DEFAULT_PRESETS_MINUTES.MEDIUM_BREAK, color: 'bg-indigo-500 hover:bg-indigo-600' },
-    { label: 'Pomodoro', minutes: DEFAULT_PRESETS_MINUTES.POMODORO, color: 'bg-red-500 hover:bg-red-600' },
-    { label: 'Extended', minutes: DEFAULT_PRESETS_MINUTES.EXTENDED, color: 'bg-purple-500 hover:bg-purple-600' },
+  const presets: Array<{ label: string; minutes: number; color: string; kind: SessionKind }> = [
+    { label: 'Short Break', minutes: DEFAULT_PRESETS_MINUTES.SHORT_BREAK, color: 'bg-blue-500 hover:bg-blue-600', kind: 'break' },
+    { label: 'Medium Break', minutes: DEFAULT_PRESETS_MINUTES.MEDIUM_BREAK, color: 'bg-indigo-500 hover:bg-indigo-600', kind: 'break' },
+    { label: 'Pomodoro', minutes: DEFAULT_PRESETS_MINUTES.POMODORO, color: 'bg-red-500 hover:bg-red-600', kind: 'focus' },
+    { label: 'Extended', minutes: DEFAULT_PRESETS_MINUTES.EXTENDED, color: 'bg-purple-500 hover:bg-purple-600', kind: 'focus' },
   ];
 
   const handleCustomClick = () => {
@@ -41,7 +43,7 @@ export const TimerPresets: React.FC<TimerPresetsProps> = ({
       // First select the custom time, then enter edit mode
       const seconds = minutesToSeconds(customMinutes);
       if (customMinutes >= 1 && customMinutes <= 60) {
-        onSelectPreset(seconds);
+        onSelectPreset(seconds, 'focus');
       }
       setIsEditingCustom(true);
     }
@@ -55,7 +57,7 @@ export const TimerPresets: React.FC<TimerPresetsProps> = ({
     if (customMinutes >= 1 && customMinutes <= 60) {
       const seconds = minutesToSeconds(customMinutes);
       onSetCustomTime(seconds);
-      onSelectPreset(seconds);
+      onSelectPreset(seconds, 'focus');
       setIsEditingCustom(false);
     }
   };
@@ -82,18 +84,22 @@ export const TimerPresets: React.FC<TimerPresetsProps> = ({
     }
   };
 
-  const isCustomSelected = selectedTime === customTime && !presets.some(p => minutesToSeconds(p.minutes) === selectedTime);
+  const matchesPreset = (preset: { minutes: number; kind: SessionKind }) =>
+    selectedTime === minutesToSeconds(preset.minutes) &&
+    (selectedKind === undefined || selectedKind === preset.kind);
+
+  const isCustomSelected = selectedTime === customTime && !presets.some(matchesPreset);
 
   return (
     <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mt-6">
       {presets.map((preset) => {
         const seconds = minutesToSeconds(preset.minutes);
-        const isSelected = selectedTime === seconds;
+        const isSelected = matchesPreset(preset);
         
         return (
           <button
             key={preset.label}
-            onClick={() => onSelectPreset(seconds)}
+            onClick={() => onSelectPreset(seconds, preset.kind)}
             className={`px-4 py-3 rounded-lg text-white font-semibold transition-all duration-200 shadow-lg backdrop-blur-sm ${
               isSelected
                 ? `${preset.color} ring-4 ring-offset-2 ring-offset-white/50 dark:ring-offset-black/50 ring-white/50 scale-105 opacity-100`

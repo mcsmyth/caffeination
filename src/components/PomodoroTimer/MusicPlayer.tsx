@@ -1,7 +1,12 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Volume2, VolumeX, SkipForward } from 'lucide-react';
 import { MUSIC_PLAYLIST, getSongUrl } from '../../config/musicPlaylist';
-import { getSelectedSongIndex, setSelectedSongIndex } from '../../utils/settingsUtils';
+import {
+  getMusicVolume,
+  getSelectedSongIndex,
+  MUSIC_VOLUME_CHANGED_EVENT,
+  setSelectedSongIndex,
+} from '../../utils/settingsUtils';
 
 interface MusicPlayerProps {
   isRunning: boolean;
@@ -24,12 +29,35 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ isRunning, sessionId, 
   };
 
   const [isMuted, setIsMuted] = useState<boolean>(getInitialMuteState);
+  const [volume, setVolume] = useState<number>(getMusicVolume);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [hasError, setHasError] = useState<boolean>(false);
   const [currentSongIndex, setCurrentSongIndex] = useState<number>(getInitialSongIndex);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
   const isInitialMount = useRef<boolean>(true);
+
+  // Listen for volume changes from Settings
+  useEffect(() => {
+    const handleVolumeChange = (e: Event) => {
+      const customEvent = e as CustomEvent<{ volume: number }>;
+      if (customEvent.detail && typeof customEvent.detail.volume === 'number') {
+        setVolume(customEvent.detail.volume);
+      }
+    };
+
+    window.addEventListener(MUSIC_VOLUME_CHANGED_EVENT, handleVolumeChange as EventListener);
+    return () => {
+      window.removeEventListener(MUSIC_VOLUME_CHANGED_EVENT, handleVolumeChange as EventListener);
+    };
+  }, []);
+
+  // Apply volume to audio element whenever it changes
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.volume = volume;
+    }
+  }, [volume]);
 
   // Listen for song selection changes from settings
   useEffect(() => {
@@ -99,7 +127,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ isRunning, sessionId, 
     if (!audioRef.current) {
       try {
         audioRef.current = new Audio();
-        audioRef.current.volume = 0.3; // Set volume to 30% for background music
+        audioRef.current.volume = getMusicVolume();
         audioRef.current.preload = 'auto';
       } catch (error) {
         setIsLoading(false);
@@ -192,11 +220,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ isRunning, sessionId, 
     };
   }, []);
 
-  // Control playback based on timer state and mute state
+  // Control playback based on timer state, mute state, and volume
   useEffect(() => {
     if (!audioRef.current || hasError) return;
 
-    if (isRunning && !isMuted && !isLoading) {
+    if (isRunning && !isMuted && !isLoading && volume > 0) {
       // Play when timer is running, not muted, and loaded
       audioRef.current.play().catch((error) => {
         console.warn('Audio playback failed:', error);
@@ -209,7 +237,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ isRunning, sessionId, 
         audioRef.current.pause();
       }
     }
-  }, [isRunning, isMuted, isLoading, hasError]);
+  }, [isRunning, isMuted, isLoading, hasError, volume]);
 
   // Skip to next song when a new timer session starts
   useEffect(() => {
@@ -223,16 +251,16 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ isRunning, sessionId, 
     }
   }, [sessionId, playNextSong]);
 
-  const toggleMute = () => {
-    const newMuteState = !isMuted;
-    setIsMuted(newMuteState);
-    // Save to localStorage
-    localStorage.setItem(MUTE_STORAGE_KEY, String(newMuteState));
-    // Dispatch custom event so other components (like FullScreenMuteButton) can react
-    window.dispatchEvent(new CustomEvent('musicMuteToggled', { detail: { isMuted: newMuteState } }));
-  };
+  const toggleMute = useCallback(() => {
+    setIsMuted((prev) => {
+      const newMuteState = !prev;
+      localStorage.setItem(MUTE_STORAGE_KEY, String(newMuteState));
+      window.dispatchEvent(new CustomEvent('musicMuteToggled', { detail: { isMuted: newMuteState } }));
+      return newMuteState;
+    });
+  }, []);
 
-  // Listen for mute toggle events from other components (like FullScreenMuteButton)
+  // Listen for mute toggle events and keyboard shortcut events
   useEffect(() => {
     const handleMuteToggle = (e: Event) => {
       const customEvent = e as CustomEvent<{ isMuted: boolean }>;
@@ -241,12 +269,26 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ isRunning, sessionId, 
       }
     };
 
+    const handleMuteShortcut = () => {
+      toggleMute();
+    };
+
+    const handleSkipShortcut = () => {
+      if (MUSIC_PLAYLIST.length > 1) {
+        skipToNextSong();
+      }
+    };
+
     window.addEventListener('musicMuteToggled', handleMuteToggle as EventListener);
+    window.addEventListener('musicMuteToggleRequested', handleMuteShortcut);
+    window.addEventListener('musicSkipRequested', handleSkipShortcut);
 
     return () => {
       window.removeEventListener('musicMuteToggled', handleMuteToggle as EventListener);
+      window.removeEventListener('musicMuteToggleRequested', handleMuteShortcut);
+      window.removeEventListener('musicSkipRequested', handleSkipShortcut);
     };
-  }, []);
+  }, [toggleMute, skipToNextSong]);
 
   const currentSong = MUSIC_PLAYLIST[currentSongIndex];
   const showPlaylistControls = MUSIC_PLAYLIST.length > 1;

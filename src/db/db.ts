@@ -11,10 +11,18 @@ export interface FocusSession {
   kind?: 'focus' | 'break'; // future-proofing; undefined treated as 'focus'
 }
 
+export interface StoredAsset {
+  id: string;
+  dataUrl: string;
+  name: string;
+  updatedAt: number;
+}
+
 export class CoffeeTimerDB extends Dexie {
   todos!: Table<TodoItem, string>;
   projects!: Table<Project, string>;
   sessions!: Table<FocusSession, string>;
+  assets!: Table<StoredAsset, string>;
 
   constructor() {
     super('coffee-timer');
@@ -26,6 +34,12 @@ export class CoffeeTimerDB extends Dexie {
       todos: 'id, completed, completedAt, sessionId, projectId, order',
       projects: 'id, order',
       sessions: 'id, startedAt, endedAt, completed, kind',
+    });
+    this.version(3).stores({
+      todos: 'id, completed, completedAt, sessionId, projectId, order',
+      projects: 'id, order',
+      sessions: 'id, startedAt, endedAt, completed, kind',
+      assets: 'id, updatedAt',
     });
   }
 }
