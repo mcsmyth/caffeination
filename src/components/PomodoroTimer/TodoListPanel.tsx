@@ -8,6 +8,9 @@ interface TodoListPanelProps {
   isTimerActive?: boolean;
   activeTaskId?: string | null;
   onStartTask?: (taskId: string) => void;
+  onClearActiveTask?: () => void;
+  isOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
 export const TodoListPanel: React.FC<TodoListPanelProps> = ({
@@ -16,9 +19,14 @@ export const TodoListPanel: React.FC<TodoListPanelProps> = ({
   isTimerActive,
   activeTaskId,
   onStartTask,
+  onClearActiveTask,
+  isOpen: controlledOpen,
+  onOpenChange,
 }) => {
-  const [isOpen, setIsOpen] = useState<boolean>(false);
+  const [internalOpen, setInternalOpen] = useState<boolean>(false);
   const [reloadTrigger, setReloadTrigger] = useState<number>(0);
+
+  const isOpen = controlledOpen !== undefined ? controlledOpen : internalOpen;
   
   // Force reload when timer starts (panel becomes available)
   useEffect(() => {
@@ -35,7 +43,11 @@ export const TodoListPanel: React.FC<TodoListPanelProps> = ({
 
   const togglePanel = () => {
     const willOpen = !isOpen;
-    setIsOpen(willOpen);
+    if (onOpenChange) {
+      onOpenChange(willOpen);
+    } else {
+      setInternalOpen(willOpen);
+    }
     
     // When opening the panel, trigger a reload to ensure fresh data
     if (willOpen) {
@@ -90,6 +102,7 @@ export const TodoListPanel: React.FC<TodoListPanelProps> = ({
             isTimerActive={isTimerActive}
             activeTaskId={activeTaskId}
             onStartTask={onStartTask}
+            onClearActiveTask={onClearActiveTask}
           />
         </div>
       </div>

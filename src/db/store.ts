@@ -7,11 +7,22 @@ export const generateSessionId = (): string =>
   `session-${Date.now()}-${Math.random().toString(36).substring(2, 11)}`;
 
 export const logSession = async (session: FocusSession): Promise<void> => {
+  cache.sessions = [...cache.sessions.filter((s) => s.id !== session.id), session];
+  window.dispatchEvent(new CustomEvent(SESSIONS_UPDATED_EVENT));
   try {
     await db.sessions.put(session);
-    window.dispatchEvent(new CustomEvent(SESSIONS_UPDATED_EVENT));
   } catch (err) {
     console.error('Failed to log session', err);
+  }
+};
+
+export const deleteSession = async (id: string): Promise<void> => {
+  cache.sessions = cache.sessions.filter((s) => s.id !== id);
+  window.dispatchEvent(new CustomEvent(SESSIONS_UPDATED_EVENT));
+  try {
+    await db.sessions.delete(id);
+  } catch (err) {
+    console.error('Failed to delete session', err);
   }
 };
 
@@ -42,15 +53,20 @@ export const getAllSessions = async (): Promise<FocusSession[]> => {
 const TODOS_LEGACY_KEY = 'pomodoro_todos';
 const PROJECTS_LEGACY_KEY = 'pomodoro_projects';
 const MIGRATION_FLAG_KEY = 'pomodoro_indexeddb_migrated_v1';
+export const CUSTOM_BACKGROUND_ASSET_ID = 'custom-coffee-shop-bg';
 
 interface CacheShape {
   todos: TodoItem[];
   projects: Project[];
+  sessions: FocusSession[];
+  customBackground: { dataUrl: string; name: string } | null;
 }
 
 const cache: CacheShape = {
   todos: [],
   projects: [],
+  sessions: [],
+  customBackground: null,
 };
 
 let initialized = false;
@@ -70,6 +86,14 @@ const isValidProject = (item: any): item is Project =>
   typeof item.name === 'string' &&
   typeof item.createdAt === 'number' &&
   typeof item.order === 'number';
+
+const isValidSession = (item: any): item is FocusSession =>
+  item &&
+  typeof item.id === 'string' &&
+  typeof item.startedAt === 'number' &&
+  typeof item.endedAt === 'number' &&
+  typeof item.durationSeconds === 'number' &&
+  typeof item.completed === 'boolean';
 
 const readLegacyArray = <T,>(key: string, validate: (item: any) => item is T): T[] => {
   try {
@@ -108,17 +132,26 @@ export const initStore = async (): Promise<void> => {
   initPromise = (async () => {
     try {
       await migrateFromLocalStorage();
-      const [todos, projects] = await Promise.all([
+      const [todos, projects, sessions, customBg] = await Promise.all([
         db.todos.toArray(),
         db.projects.toArray(),
+        db.sessions.orderBy('startedAt').toArray(),
+        db.assets.get(CUSTOM_BACKGROUND_ASSET_ID).catch(() => undefined),
       ]);
       cache.todos = todos.filter(isValidTodo);
       cache.projects = projects.filter(isValidProject);
+      cache.sessions = sessions.filter(isValidSession);
+      cache.customBackground =
+        customBg && typeof customBg.dataUrl === 'string'
+          ? { dataUrl: customBg.dataUrl, name: customBg.name || 'Custom Scene' }
+          : null;
       initialized = true;
     } catch (error) {
       console.error('Failed to initialize store, falling back to legacy localStorage reads', error);
       cache.todos = readLegacyArray<TodoItem>(TODOS_LEGACY_KEY, isValidTodo);
       cache.projects = readLegacyArray<Project>(PROJECTS_LEGACY_KEY, isValidProject);
+      cache.sessions = [];
+      cache.customBackground = null;
       initialized = true;
     }
   })();
@@ -128,6 +161,34 @@ export const initStore = async (): Promise<void> => {
 
 export const getCachedTodos = (): TodoItem[] => cache.todos;
 export const getCachedProjects = (): Project[] => cache.projects;
+export const getCachedSessions = (): FocusSession[] => cache.sessions;
+export const getCachedCustomBackground = (): { dataUrl: string; name: string } | null =>
+  cache.customBackground;
+
+export const saveCustomBackground = async (dataUrl: string, name: string): Promise<void> => {
+  cache.customBackground = { dataUrl, name };
+  window.dispatchEvent(new CustomEvent('coffeeShopImageChanged'));
+  try {
+    await db.assets.put({
+      id: CUSTOM_BACKGROUND_ASSET_ID,
+      dataUrl,
+      name,
+      updatedAt: Date.now(),
+    });
+  } catch (err) {
+    console.error('Failed to save custom background', err);
+  }
+};
+
+export const clearCustomBackground = async (): Promise<void> => {
+  cache.customBackground = null;
+  window.dispatchEvent(new CustomEvent('coffeeShopImageChanged'));
+  try {
+    await db.assets.delete(CUSTOM_BACKGROUND_ASSET_ID);
+  } catch (err) {
+    console.error('Failed to clear custom background', err);
+  }
+};
 
 export const replaceTodos = (todos: TodoItem[]): void => {
   cache.todos = todos;
@@ -143,4 +204,13 @@ export const replaceProjects = (projects: Project[]): void => {
     await db.projects.clear();
     if (projects.length > 0) await db.projects.bulkPut(projects);
   }).catch((err) => console.error('Failed to persist projects', err));
+};
+
+export const replaceSessions = (sessions: FocusSession[]): void => {
+  cache.sessions = sessions;
+  window.dispatchEvent(new CustomEvent(SESSIONS_UPDATED_EVENT));
+  void db.transaction('rw', db.sessions, async () => {
+    await db.sessions.clear();
+    if (sessions.length > 0) await db.sessions.bulkPut(sessions);
+  }).catch((err) => console.error('Failed to persist sessions', err));
 };

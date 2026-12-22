@@ -1,6 +1,14 @@
 import {
+  CYCLE_SETTINGS_CHANGED_EVENT,
+  DEFAULT_CYCLE_SETTINGS,
+  DEFAULT_MUSIC_VOLUME,
+  getCycleSettings,
+  getMusicVolume,
   getSelectedCoffeeShopImageId,
   getSelectedSongIndex,
+  MUSIC_VOLUME_CHANGED_EVENT,
+  setCycleSettings,
+  setMusicVolume,
   setSelectedCoffeeShopImageId,
   setSelectedSongIndex,
 } from './settingsUtils';
@@ -50,6 +58,53 @@ describe('settingsUtils', () => {
       const event = dispatchSpy.mock.calls[0][0] as CustomEvent<{ songIndex: number }>;
       expect(event.type).toBe('selectedSongChanged');
       expect(event.detail?.songIndex).toBe(1);
+    });
+  });
+
+  describe('music volume', () => {
+    it('returns default volume when unset', () => {
+      expect(getMusicVolume()).toBe(DEFAULT_MUSIC_VOLUME);
+    });
+
+    it('clamps volume to [0, 1] and dispatches change event', () => {
+      const dispatchSpy = jest.spyOn(window, 'dispatchEvent');
+      setMusicVolume(1.5);
+      expect(getMusicVolume()).toBe(1);
+
+      setMusicVolume(-0.2);
+      expect(getMusicVolume()).toBe(0);
+
+      setMusicVolume(0.65);
+      expect(getMusicVolume()).toBe(0.65);
+
+      const lastEvent = dispatchSpy.mock.calls[dispatchSpy.mock.calls.length - 1][0] as CustomEvent<{ volume: number }>;
+      expect(lastEvent.type).toBe(MUSIC_VOLUME_CHANGED_EVENT);
+      expect(lastEvent.detail.volume).toBe(0.65);
+    });
+  });
+
+  describe('cycle settings', () => {
+    it('returns defaults when unset', () => {
+      expect(getCycleSettings()).toEqual(DEFAULT_CYCLE_SETTINGS);
+    });
+
+    it('clamps sessionsPerCycle to [2, 6] and persists auto-start flags', () => {
+      const dispatchSpy = jest.spyOn(window, 'dispatchEvent');
+      const updated = setCycleSettings({
+        sessionsPerCycle: 10,
+        autoStartBreaks: true,
+        autoStartFocus: true,
+      });
+
+      expect(updated).toEqual({
+        sessionsPerCycle: 6,
+        autoStartBreaks: true,
+        autoStartFocus: true,
+      });
+      expect(getCycleSettings()).toEqual(updated);
+
+      const event = dispatchSpy.mock.calls[0][0] as CustomEvent;
+      expect(event.type).toBe(CYCLE_SETTINGS_CHANGED_EVENT);
     });
   });
 });

@@ -9,6 +9,8 @@ interface UsePomodoroTimerReturn {
   pause: () => void;
   reset: () => void;
   setTime: (seconds: number) => void;
+  addTime: (extraSeconds: number) => void;
+  completeNow: () => void;
 }
 
 export const usePomodoroTimer = (initialTime: number = 1500): UsePomodoroTimerReturn => {
@@ -16,76 +18,152 @@ export const usePomodoroTimer = (initialTime: number = 1500): UsePomodoroTimerRe
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [isComplete, setIsComplete] = useState<boolean>(false);
   const [sessionId, setSessionId] = useState<number>(0);
-  const intervalRef = useRef<NodeJS.Timeout | null>(null);
+
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const wasCompleteRef = useRef<boolean>(false);
+  const endTimeRef = useRef<number | null>(null);
+  const remainingRef = useRef<number>(initialTime);
+  const initialTimeRef = useRef<number>(initialTime);
+
+  initialTimeRef.current = initialTime;
+
+  const clearTimerInterval = useCallback(() => {
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    }
+  }, []);
+
+  const syncRemainingFromClock = useCallback(() => {
+    if (endTimeRef.current === null) return;
+    const msLeft = endTimeRef.current - Date.now();
+    const secsLeft = Math.max(0, Math.ceil(msLeft / 1000));
+
+    remainingRef.current = secsLeft;
+    setTimeRemaining(secsLeft);
+
+    if (secsLeft <= 0) {
+      clearTimerInterval();
+      endTimeRef.current = null;
+      setIsRunning(false);
+      setIsComplete(true);
+      wasCompleteRef.current = true;
+    }
+  }, [clearTimerInterval]);
 
   // Cleanup interval on unmount
   useEffect(() => {
     return () => {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-      }
+      clearTimerInterval();
     };
-  }, []);
+  }, [clearTimerInterval]);
 
-  // Timer countdown logic
+  // Wall-clock timer countdown logic (resilient to background tab throttling)
   useEffect(() => {
     if (!isRunning) {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
+      clearTimerInterval();
       return;
     }
 
-    intervalRef.current = setInterval(() => {
-      setTimeRemaining((prev) => {
-        if (prev <= 1) {
-          setIsRunning(false);
-          setIsComplete(true);
-          wasCompleteRef.current = true;
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+    if (endTimeRef.current === null) {
+      endTimeRef.current = Date.now() + remainingRef.current * 1000;
+    }
 
-    return () => {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
+    syncRemainingFromClock();
+    intervalRef.current = setInterval(syncRemainingFromClock, 250);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncRemainingFromClock();
       }
     };
-  }, [isRunning]);
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      clearTimerInterval();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [isRunning, clearTimerInterval, syncRemainingFromClock]);
 
   const start = useCallback(() => {
-    // Increment sessionId if starting a new session
-    // (timer was complete or at full time)
-    if (wasCompleteRef.current || timeRemaining === initialTime) {
-      setSessionId(prev => prev + 1);
+    const currentInitial = initialTimeRef.current;
+    let nextRemaining = remainingRef.current;
+
+    // If starting after completion or at zero, restart from full initial time
+    if (wasCompleteRef.current || nextRemaining <= 0) {
+      nextRemaining = currentInitial;
+      remainingRef.current = nextRemaining;
+      setTimeRemaining(nextRemaining);
+      setSessionId((prev) => prev + 1);
+    } else if (nextRemaining === currentInitial) {
+      setSessionId((prev) => prev + 1);
     }
+
+    endTimeRef.current = Date.now() + nextRemaining * 1000;
     wasCompleteRef.current = false;
     setIsRunning(true);
     setIsComplete(false);
-  }, [timeRemaining, initialTime]);
+  }, []);
 
   const pause = useCallback(() => {
+    if (endTimeRef.current !== null) {
+      const secsLeft = Math.max(0, Math.ceil((endTimeRef.current - Date.now()) / 1000));
+      remainingRef.current = secsLeft;
+      setTimeRemaining(secsLeft);
+      endTimeRef.current = null;
+    }
     setIsRunning(false);
   }, []);
 
   const reset = useCallback(() => {
+    clearTimerInterval();
+    endTimeRef.current = null;
+    remainingRef.current = initialTimeRef.current;
     setIsRunning(false);
     setIsComplete(false);
     wasCompleteRef.current = false;
-    setTimeRemaining(initialTime);
-  }, [initialTime]);
+    setTimeRemaining(initialTimeRef.current);
+  }, [clearTimerInterval]);
 
-  const setTime = useCallback((seconds: number) => {
-    setIsRunning(false);
-    setIsComplete(false);
-    wasCompleteRef.current = false;
-    setTimeRemaining(seconds);
+  const setTime = useCallback(
+    (seconds: number) => {
+      clearTimerInterval();
+      endTimeRef.current = null;
+      remainingRef.current = seconds;
+      setIsRunning(false);
+      setIsComplete(false);
+      wasCompleteRef.current = false;
+      setTimeRemaining(seconds);
+    },
+    [clearTimerInterval]
+  );
+
+  const addTime = useCallback((extraSeconds: number) => {
+    if (extraSeconds <= 0) return;
+    if (endTimeRef.current !== null) {
+      endTimeRef.current += extraSeconds * 1000;
+      const secsLeft = Math.max(0, Math.ceil((endTimeRef.current - Date.now()) / 1000));
+      remainingRef.current = secsLeft;
+      setTimeRemaining(secsLeft);
+    } else {
+      const next = remainingRef.current + extraSeconds;
+      remainingRef.current = next;
+      setTimeRemaining(next);
+      setIsComplete(false);
+      wasCompleteRef.current = false;
+    }
   }, []);
+
+  const completeNow = useCallback(() => {
+    clearTimerInterval();
+    endTimeRef.current = null;
+    remainingRef.current = 0;
+    setTimeRemaining(0);
+    setIsRunning(false);
+    setIsComplete(true);
+    wasCompleteRef.current = true;
+  }, [clearTimerInterval]);
 
   return {
     timeRemaining,
@@ -96,6 +174,8 @@ export const usePomodoroTimer = (initialTime: number = 1500): UsePomodoroTimerRe
     pause,
     reset,
     setTime,
+    addTime,
+    completeNow,
   };
 };
 

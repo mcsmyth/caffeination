@@ -1,4 +1,4 @@
-import { loadTodos } from './todoUtils';
+import { getUnifiedFocusEntries, toLocalDateKey } from './focusStatsUtils';
 
 export interface StreakData {
   current: number;
@@ -8,13 +8,7 @@ export interface StreakData {
 
 const LONGEST_STREAK_KEY = 'pomodoro_longest_streak';
 
-const toDateKey = (timestamp: number): string => {
-  const date = new Date(timestamp);
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-};
+const toDateKey = toLocalDateKey;
 
 const daysBetween = (a: string, b: string): number => {
   const da = new Date(a + 'T00:00:00');
@@ -23,12 +17,9 @@ const daysBetween = (a: string, b: string): number => {
 };
 
 const getFocusDays = (): Set<string> => {
-  const todos = loadTodos();
   const days = new Set<string>();
-  todos.forEach((todo) => {
-    if (todo.completed && todo.timeSpent && todo.timeSpent > 0 && todo.completedAt) {
-      days.add(toDateKey(todo.completedAt));
-    }
+  getUnifiedFocusEntries().forEach((entry) => {
+    days.add(toDateKey(entry.timestamp));
   });
   return days;
 };

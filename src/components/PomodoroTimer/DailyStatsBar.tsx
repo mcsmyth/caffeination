@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Flame, Target } from 'lucide-react';
 import { getStreakData, StreakData } from '../../utils/streakUtils';
 import { getDailyGoalMinutes, getTodayFocusSeconds, GOAL_UPDATED_EVENT } from '../../utils/goalsUtils';
+import { SESSIONS_UPDATED_EVENT } from '../../db/store';
 
 const formatMinutesFromSeconds = (seconds: number): string => {
   const mins = Math.floor(seconds / 60);
@@ -24,9 +25,11 @@ export const DailyStatsBar: React.FC = () => {
     const refreshGoal = () => setGoalMinutes(getDailyGoalMinutes());
 
     window.addEventListener('todosUpdated', refresh);
+    window.addEventListener(SESSIONS_UPDATED_EVENT, refresh);
     window.addEventListener(GOAL_UPDATED_EVENT, refreshGoal);
     return () => {
       window.removeEventListener('todosUpdated', refresh);
+      window.removeEventListener(SESSIONS_UPDATED_EVENT, refresh);
       window.removeEventListener(GOAL_UPDATED_EVENT, refreshGoal);
     };
   }, []);

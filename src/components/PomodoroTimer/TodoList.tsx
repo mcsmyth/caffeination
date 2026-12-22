@@ -22,7 +22,7 @@ import {
 } from '../../utils/todoUtils';
 import { TodoInput } from './TodoInput';
 import { TodoItem as TodoItemComponent } from './TodoItem';
-import { CheckSquare } from 'lucide-react';
+import { CheckSquare, ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
 
 interface TodoListProps {
   isTimerRunning?: boolean;
@@ -30,6 +30,7 @@ interface TodoListProps {
   isTimerActive?: boolean; // Whether timer is running (not paused)
   activeTaskId?: string | null;
   onStartTask?: (taskId: string) => void;
+  onClearActiveTask?: () => void;
 }
 
 export const TodoList: React.FC<TodoListProps> = ({
@@ -38,6 +39,7 @@ export const TodoList: React.FC<TodoListProps> = ({
   isTimerActive = false,
   activeTaskId = null,
   onStartTask,
+  onClearActiveTask,
 }) => {
   // Initialize state from localStorage immediately to ensure fresh data on mount
   const [todos, setTodos] = useState<TodoItem[]>(() => {
@@ -48,6 +50,7 @@ export const TodoList: React.FC<TodoListProps> = ({
     }
   });
   const [sessionStartTime, setSessionStartTime] = useState<number>(Date.now());
+  const [isCompletedExpanded, setIsCompletedExpanded] = useState<boolean>(true);
   
   // Use refs to track if we're updating from an event to prevent save loops
   const isUpdatingFromEvent = useRef<boolean>(false);
@@ -157,6 +160,27 @@ export const TodoList: React.FC<TodoListProps> = ({
   const handleAddTodo = (text: string, pomodoroEstimate?: number) => {
     const newTodo = createTodo(text, pomodoroEstimate);
     setTodos((prevTodos) => [...prevTodos, newTodo]);
+  };
+
+  const handleEditTodo = (id: string, text: string, timeEstimateMinutes?: number) => {
+    setTodos((prevTodos) =>
+      prevTodos.map((todo) =>
+        todo.id === id
+          ? {
+              ...todo,
+              text: text.trim(),
+              timeEstimateMinutes:
+                timeEstimateMinutes && timeEstimateMinutes > 0
+                  ? timeEstimateMinutes
+                  : undefined,
+            }
+          : todo
+      )
+    );
+  };
+
+  const handleClearCompleted = () => {
+    setTodos((prevTodos) => prevTodos.filter((todo) => !todo.completed));
   };
 
   // Handle drag end for reordering todos
@@ -280,14 +304,16 @@ export const TodoList: React.FC<TodoListProps> = ({
                   items={activeTodos.map((t) => t.id)}
                   strategy={verticalListSortingStrategy}
                 >
-                  <div className="max-h-48 overflow-y-auto space-y-1">
+                  <div className="max-h-64 md:max-h-80 overflow-y-auto space-y-1">
                     {activeTodos.map((todo) => (
                       <TodoItemComponent
                         key={todo.id}
                         todo={todo}
                         onToggle={handleToggleTodo}
                         onDelete={handleDeleteTodo}
+                        onEdit={handleEditTodo}
                         onStart={onStartTask}
+                        onClearActiveTask={onClearActiveTask}
                         isActiveTask={activeTaskId === todo.id}
                       />
                     ))}
@@ -296,33 +322,58 @@ export const TodoList: React.FC<TodoListProps> = ({
               </DndContext>
             )}
 
-            {/* Completed Tasks */}
+            {/* Completed Tasks (collapsible + clear completed) */}
             {completedTodos.length > 0 && (
-              <div>
-                <h4 className="text-xs font-semibold text-gray-600 dark:text-gray-400 mb-1 px-1">
-                  Completed
-                </h4>
-                <DndContext
-                  sensors={sensors}
-                  collisionDetection={closestCenter}
-                  onDragEnd={(e) => handleDragEnd(e, true)}
-                >
-                  <SortableContext
-                    items={completedTodos.map((t) => t.id)}
-                    strategy={verticalListSortingStrategy}
+              <div className={activeTodos.length > 0 ? 'pt-2 border-t border-gray-200 dark:border-gray-700' : ''}>
+                <div className="flex items-center justify-between px-1 mb-1">
+                  <button
+                    type="button"
+                    onClick={() => setIsCompletedExpanded((prev) => !prev)}
+                    className="flex items-center gap-1 text-xs font-semibold text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200 transition-colors"
+                    aria-expanded={isCompletedExpanded}
                   >
-                    <div className="max-h-32 overflow-y-auto space-y-1">
-                      {completedTodos.map((todo) => (
-                        <TodoItemComponent
-                          key={todo.id}
-                          todo={todo}
-                          onToggle={handleToggleTodo}
-                          onDelete={handleDeleteTodo}
-                        />
-                      ))}
-                    </div>
-                  </SortableContext>
-                </DndContext>
+                    {isCompletedExpanded ? (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    )}
+                    <span>Completed ({completedTodos.length})</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleClearCompleted}
+                    className="flex items-center gap-1 text-xs font-medium text-gray-500 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400 transition-colors"
+                    aria-label="Clear completed tasks"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Clear completed</span>
+                  </button>
+                </div>
+
+                {isCompletedExpanded && (
+                  <DndContext
+                    sensors={sensors}
+                    collisionDetection={closestCenter}
+                    onDragEnd={(e) => handleDragEnd(e, true)}
+                  >
+                    <SortableContext
+                      items={completedTodos.map((t) => t.id)}
+                      strategy={verticalListSortingStrategy}
+                    >
+                      <div className="max-h-48 overflow-y-auto space-y-1">
+                        {completedTodos.map((todo) => (
+                          <TodoItemComponent
+                            key={todo.id}
+                            todo={todo}
+                            onToggle={handleToggleTodo}
+                            onDelete={handleDeleteTodo}
+                          />
+                        ))}
+                      </div>
+                    </SortableContext>
+                  </DndContext>
+                )}
               </div>
             )}
           </div>
