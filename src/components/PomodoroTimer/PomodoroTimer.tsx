@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { usePomodoroTimer } from '../../hooks/usePomodoroTimer';
 import {
   DEFAULT_PRESETS,
@@ -22,6 +22,7 @@ import { SessionSummaryModal } from './SessionSummaryModal';
 import { DailyStatsBar } from './DailyStatsBar';
 import { KeyboardShortcutsModal } from './KeyboardShortcutsModal';
 import { CoffeeProgressCup } from './CoffeeProgressCup';
+import { CommandPalette } from './CommandPalette';
 import {
   BarChart3,
   Check,
@@ -31,34 +32,69 @@ import {
   Keyboard,
   Music,
   Plus,
+  Search,
   Settings,
   X,
 } from 'lucide-react';
-import { generateSessionId, logSession } from '../../db/store';
-import { formatMinutes, loadTodos, saveTodos, TodoItem } from '../../utils/todoUtils';
+import {
+  generateSessionId,
+  getCachedCustomBackground,
+  logSession,
+} from '../../db/store';
+import {
+  createTodo,
+  formatMinutes,
+  loadTodos,
+  saveTodos,
+  TodoItem,
+} from '../../utils/todoUtils';
 import { sendSessionCompleteNotification } from '../../utils/notificationUtils';
-import { playCompletionChime } from '../../utils/chimeUtils';
+import {
+  CHIME_OPTIONS,
+  getSelectedChime,
+  playCompletionChime,
+  setSelectedChime,
+} from '../../utils/chimeUtils';
 import {
   AMBIENT_CHANGED_EVENT,
+  AMBIENT_TRACKS,
   ambientSoundEngine,
+  AmbientTrackId,
   AmbientVolumes,
   getAmbientVolumes,
+  setAmbientVolume,
 } from '../../utils/ambientSoundEngine';
 import {
+  CUSTOM_SCENE_ID,
   CYCLE_SETTINGS_CHANGED_EVENT,
   CycleSettings,
+  getAmbientLightingEnabled,
   getCycleSettings,
   getMusicVolume,
+  getSelectedCoffeeShopImageId,
   getSelectedSongIndex,
   getShowProgressCup,
   MUSIC_VOLUME_CHANGED_EVENT,
+  setAmbientLightingEnabled,
+  setCycleSettings,
+  setSelectedCoffeeShopImageId,
+  setSelectedSongIndex,
+  setShowProgressCup,
   VISUAL_PREFS_CHANGED_EVENT,
 } from '../../utils/settingsUtils';
 import {
   getWakeLockEnabled,
+  setWakeLockEnabled,
   WAKE_LOCK_CHANGED_EVENT,
   wakeLockManager,
 } from '../../utils/wakeLockUtils';
+import { saveDarkModePreference } from '../../utils/darkModeUtils';
+import {
+  downloadJsonBackup,
+  downloadSessionsCsv,
+} from '../../utils/dataPortabilityUtils';
+import { PaletteCommand } from '../../utils/commandPaletteUtils';
+import { COFFEE_SHOP_IMAGES } from '../../config/coffeeShopImages';
 import { MUSIC_PLAYLIST } from '../../config/musicPlaylist';
 
 const ACTIVE_TASK_KEY = 'pomodoro_active_task_id';
@@ -137,8 +173,10 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
   // Overlays & modals
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState<boolean>(false);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
   const [isTodoPanelOpen, setIsTodoPanelOpen] = useState<boolean>(false);
   const [showAnalytics, setShowAnalytics] = useState<boolean>(false);
+  const [todosSnapshot, setTodosSnapshot] = useState<TodoItem[]>(() => loadTodos());
   const [summary, setSummary] = useState<{
     duration: number;
     sessionId: number;
@@ -268,14 +306,16 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     } catch {}
   }, []);
 
-  // Keep activeTask synced with todos and clear activeTaskId if task is completed or deleted
+  // Keep activeTask and todosSnapshot synced with todos and clear activeTaskId if task is completed or deleted
   useEffect(() => {
     const syncActiveTask = () => {
+      const currentTodos = loadTodos();
+      setTodosSnapshot(currentTodos);
       if (!activeTaskId) {
         setActiveTask(null);
         return;
       }
-      const match = loadTodos().find((t) => t.id === activeTaskId);
+      const match = currentTodos.find((t) => t.id === activeTaskId);
       if (!match || match.completed) {
         setActiveTask(null);
         setActiveTaskId(null);
@@ -527,18 +567,21 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     handleStartFocus,
   ]);
 
-  const handlePresetSelect = (seconds: number, kind?: SessionKind) => {
-    const resolvedKind = kind ?? getDefaultKindForSeconds(seconds);
-    setSessionKind(resolvedKind);
-    if (resolvedKind === 'focus') {
-      setLastFocusTime(seconds);
-    }
-    setInitialTime(seconds);
-    extendedSecondsRef.current = 0;
-    setExtendedSeconds(0);
-    completedDurationOverrideRef.current = null;
-    timer.setTime(seconds);
-  };
+  const handlePresetSelect = useCallback(
+    (seconds: number, kind?: SessionKind) => {
+      const resolvedKind = kind ?? getDefaultKindForSeconds(seconds);
+      setSessionKind(resolvedKind);
+      if (resolvedKind === 'focus') {
+        setLastFocusTime(seconds);
+      }
+      setInitialTime(seconds);
+      extendedSecondsRef.current = 0;
+      setExtendedSeconds(0);
+      completedDurationOverrideRef.current = null;
+      timer.setTime(seconds);
+    },
+    [timer]
+  );
 
   const handleCustomTimeSet = (seconds: number) => {
     setSessionKind('focus');
@@ -553,14 +596,31 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     localStorage.setItem(STORAGE_KEY, seconds.toString());
   };
 
-  // Global keyboard shortcuts
+  const handleQuickAddTask = useCallback((text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const nextTodo = createTodo(trimmed);
+    const updated = [...loadTodos(), nextTodo];
+    saveTodos(updated);
+    setShowAnalytics(false);
+  }, []);
+
+  // Global keyboard shortcuts (including Cmd+K / Ctrl+K Spotlight search anywhere)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Cmd+K (macOS) or Ctrl+K (Windows/Linux) toggles Spotlight command search from anywhere
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (isEditableElement(e.target)) return;
 
       if (e.key === 'Escape') {
-        if (isShortcutsOpen) {
+        if (isCommandPaletteOpen) {
+          setIsCommandPaletteOpen(false);
+        } else if (isShortcutsOpen) {
           setIsShortcutsOpen(false);
         } else if (summary !== null) {
           setSummary(null);
@@ -574,6 +634,8 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         return;
       }
 
+      if (isCommandPaletteOpen) return;
+      if (isEditableElement(e.target)) return;
       if (showAnalytics) return;
 
       if (e.key === '?') {
@@ -619,6 +681,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     timer,
     handleReset,
     handleExtendSession,
+    isCommandPaletteOpen,
     isSettingsOpen,
     isShortcutsOpen,
     isTodoPanelOpen,
@@ -626,16 +689,516 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     summary,
   ]);
 
-  // Show analytics view if requested
-  if (showAnalytics) {
-    return <AnalyticsView onBack={() => setShowAnalytics(false)} />;
-  }
-
   const totalSessionSeconds = initialTime + extendedSeconds;
   const elapsedSeconds = Math.max(0, totalSessionSeconds - timer.timeRemaining);
   const sessionProgressPercent =
     totalSessionSeconds > 0 ? Math.min(100, (elapsedSeconds / totalSessionSeconds) * 100) : 0;
   const canFinishEarly = !timer.isComplete && elapsedSeconds >= 10;
+
+  // Build live Spotlight command catalog across all Caffeination features
+  const paletteCommands = useMemo<PaletteCommand[]>(() => {
+    const selectedSceneId = getSelectedCoffeeShopImageId();
+    const customBg = getCachedCustomBackground();
+    const currentChime = getSelectedChime();
+    const ambientLighting = getAmbientLightingEnabled();
+    const activeTodos = todosSnapshot
+      .filter((t) => !t.completed)
+      .sort((a, b) => b.order - a.order);
+    const completedCount = todosSnapshot.filter((t) => t.completed).length;
+
+    const cmds: PaletteCommand[] = [];
+
+    // ── Timer Controls & Modes ──────────────────────────────────────────────
+    cmds.push({
+      id: 'timer-toggle',
+      title: timer.isRunning ? 'Pause Timer' : 'Start Timer',
+      subtitle: timer.isRunning
+        ? `Pause active ${sessionKind} session (${formatTime(timer.timeRemaining)} left)`
+        : `Start ${formatTime(timer.timeRemaining)} ${sessionKind} session`,
+      category: 'Timer',
+      keywords: ['play', 'pause', 'resume', 'focus', 'countdown', 'begin'],
+      shortcut: 'Space',
+      iconName: timer.isRunning ? 'pause' : 'play',
+      onSelect: () => {
+        setShowAnalytics(false);
+        if (timer.isRunning) timer.pause();
+        else timer.start();
+      },
+    });
+
+    cmds.push({
+      id: 'timer-reset',
+      title: 'Reset Timer',
+      subtitle: `Reset back to ${formatTime(initialTime)}`,
+      category: 'Timer',
+      keywords: ['restart', 'clear', 'zero'],
+      shortcut: 'R',
+      iconName: 'reset',
+      onSelect: () => {
+        setShowAnalytics(false);
+        handleReset();
+      },
+    });
+
+    if (timer.isRunning || canFinishEarly) {
+      cmds.push({
+        id: 'timer-extend-5m',
+        title: 'Add 5 Minutes',
+        subtitle: 'Extend the current session by 5 minutes',
+        category: 'Timer',
+        keywords: ['extend', 'more time', '+5', 'plus'],
+        shortcut: '+',
+        iconName: 'plus',
+        onSelect: () => {
+          setShowAnalytics(false);
+          handleExtendSession();
+        },
+      });
+    }
+
+    if (canFinishEarly) {
+      cmds.push({
+        id: 'timer-finish-early',
+        title: 'Finish & Log Session Early',
+        subtitle: `Log ${Math.max(1, Math.round(elapsedSeconds / 60))} min elapsed so far`,
+        category: 'Timer',
+        keywords: ['complete', 'done', 'end', 'save'],
+        iconName: 'check',
+        onSelect: () => {
+          setShowAnalytics(false);
+          handleFinishEarly();
+        },
+      });
+    }
+
+    cmds.push(
+      {
+        id: 'preset-pomodoro',
+        title: 'Pomodoro (25 min)',
+        subtitle: 'Classic 25-minute focus session',
+        category: 'Timer',
+        keywords: ['focus', 'work', '25', 'preset', 'timer'],
+        badge:
+          initialTime === DEFAULT_PRESETS.POMODORO && sessionKind === 'focus'
+            ? 'Selected'
+            : undefined,
+        iconName: 'coffee',
+        onSelect: () => {
+          setShowAnalytics(false);
+          handlePresetSelect(DEFAULT_PRESETS.POMODORO, 'focus');
+        },
+      },
+      {
+        id: 'preset-short-break',
+        title: 'Short Break (5 min)',
+        subtitle: 'Quick 5-minute breather',
+        category: 'Timer',
+        keywords: ['rest', 'break', '5', 'preset', 'timer'],
+        badge:
+          initialTime === DEFAULT_PRESETS.SHORT_BREAK && sessionKind === 'break'
+            ? 'Selected'
+            : undefined,
+        iconName: 'clock',
+        onSelect: () => {
+          setShowAnalytics(false);
+          handlePresetSelect(DEFAULT_PRESETS.SHORT_BREAK, 'break');
+        },
+      },
+      {
+        id: 'preset-medium-break',
+        title: 'Long Break (15 min)',
+        subtitle: '15-minute recharge break',
+        category: 'Timer',
+        keywords: ['medium break', 'long break', 'rest', '15', 'preset', 'timer'],
+        badge:
+          initialTime === DEFAULT_PRESETS.MEDIUM_BREAK && sessionKind === 'break'
+            ? 'Selected'
+            : undefined,
+        iconName: 'clock',
+        onSelect: () => {
+          setShowAnalytics(false);
+          handlePresetSelect(DEFAULT_PRESETS.MEDIUM_BREAK, 'break');
+        },
+      },
+      {
+        id: 'preset-extended',
+        title: 'Extended Focus (30 min)',
+        subtitle: '30-minute deep work session',
+        category: 'Timer',
+        keywords: ['deep work', 'focus', '30', 'preset', 'timer'],
+        badge:
+          initialTime === DEFAULT_PRESETS.EXTENDED && sessionKind === 'focus'
+            ? 'Selected'
+            : undefined,
+        iconName: 'coffee',
+        onSelect: () => {
+          setShowAnalytics(false);
+          handlePresetSelect(DEFAULT_PRESETS.EXTENDED, 'focus');
+        },
+      }
+    );
+
+    // ── Tasks ───────────────────────────────────────────────────────────────
+    activeTodos.slice(0, 8).forEach((todo) => {
+      const est = todo.timeEstimateMinutes ? ` / ${formatMinutes(todo.timeEstimateMinutes)}` : '';
+      const acc = formatMinutes(todo.minutesAccumulated ?? 0);
+      cmds.push({
+        id: `task-focus-${todo.id}`,
+        title: `Focus on "${todo.text}"`,
+        subtitle:
+          (todo.minutesAccumulated ?? 0) > 0 || todo.timeEstimateMinutes
+            ? `Start timer · ${acc}${est}`
+            : 'Pin task and start focus timer',
+        category: 'Tasks',
+        keywords: ['task', 'todo', 'start', 'work', todo.text],
+        badge: activeTaskId === todo.id ? 'Active' : undefined,
+        iconName: 'task',
+        onSelect: () => {
+          setShowAnalytics(false);
+          handleStartTask(todo.id);
+        },
+      });
+    });
+
+    if (timer.isRunning) {
+      cmds.push({
+        id: 'tasks-toggle-drawer',
+        title: isTodoPanelOpen ? 'Close Task Drawer' : 'Open Task Drawer',
+        subtitle: 'View or manage your Todo List during focus mode',
+        category: 'Tasks',
+        keywords: ['todos', 'list', 'panel', 'sidebar'],
+        shortcut: 'T',
+        iconName: 'list',
+        onSelect: () => setIsTodoPanelOpen((prev) => !prev),
+      });
+    }
+
+    if (activeTask) {
+      cmds.push({
+        id: 'tasks-unpin-active',
+        title: 'Unpin Active Task',
+        subtitle: `Stop tracking "${activeTask.text}"`,
+        category: 'Tasks',
+        keywords: ['clear active', 'stop task', 'detach'],
+        iconName: 'x',
+        onSelect: () => setActiveTaskId(null),
+      });
+    }
+
+    if (completedCount > 0) {
+      cmds.push({
+        id: 'tasks-clear-completed',
+        title: `Clear Completed Tasks (${completedCount})`,
+        subtitle: 'Remove all checked-off tasks from your list',
+        category: 'Tasks',
+        keywords: ['delete completed', 'clean', 'prune', 'todos'],
+        iconName: 'trash',
+        onSelect: () => {
+          const remaining = loadTodos().filter((t) => !t.completed);
+          saveTodos(remaining);
+        },
+      });
+    }
+
+    // ── Audio & Café Ambience ───────────────────────────────────────────────
+    cmds.push({
+      id: 'audio-mute',
+      title: isAudioMuted ? 'Unmute Audio' : 'Mute Audio',
+      subtitle: 'Toggle background lofi music & café ambience',
+      category: 'Audio & Ambience',
+      keywords: ['sound', 'volume', 'silence', 'music'],
+      shortcut: 'M',
+      badge: isAudioMuted ? 'Muted' : 'On',
+      iconName: isAudioMuted ? 'music' : 'mute',
+      onSelect: () => window.dispatchEvent(new CustomEvent('musicMuteToggleRequested')),
+    });
+
+    cmds.push({
+      id: 'audio-next-track',
+      title: 'Next Lofi Track',
+      subtitle: `Currently: ${MUSIC_PLAYLIST[currentSongIndex]?.title || 'Track'}`,
+      category: 'Audio & Ambience',
+      keywords: ['skip', 'song', 'music', 'playlist', 'jazz'],
+      shortcut: 'N',
+      iconName: 'skip',
+      onSelect: () => window.dispatchEvent(new CustomEvent('musicSkipRequested')),
+    });
+
+    MUSIC_PLAYLIST.forEach((song, idx) => {
+      cmds.push({
+        id: `music-track-${idx}`,
+        title: `Play "${song.title || song.filename}"`,
+        subtitle: 'Switch background lofi track',
+        category: 'Audio & Ambience',
+        keywords: ['song', 'music', 'lofi', 'jazz', 'track', 'playlist'],
+        badge: currentSongIndex === idx ? 'Selected' : undefined,
+        iconName: 'music',
+        onSelect: () => setSelectedSongIndex(idx),
+      });
+    });
+
+    const ambientIconMap: Record<AmbientTrackId, PaletteCommand['iconName']> = {
+      rain: 'rain',
+      cafe: 'coffee',
+      vinyl: 'vinyl',
+      fireplace: 'flame',
+    };
+
+    AMBIENT_TRACKS.forEach((track) => {
+      const currentVol = ambientVolumes[track.id] ?? 0;
+      const isOn = currentVol > 0.001;
+      cmds.push({
+        id: `ambient-${track.id}`,
+        title: `${isOn ? 'Mute' : 'Enable'} ${track.label} Ambience`,
+        subtitle: track.description,
+        category: 'Audio & Ambience',
+        keywords: ['ambience', 'soundscape', 'noise', 'cafe', 'audio', track.id, track.label],
+        badge: isOn ? `${Math.round(currentVol * 100)}%` : 'Off',
+        iconName: ambientIconMap[track.id],
+        onSelect: () => setAmbientVolume(track.id, isOn ? 0 : 0.45),
+      });
+    });
+
+    if (Object.values(ambientVolumes).some((v) => v > 0.001)) {
+      cmds.push({
+        id: 'ambient-mute-all',
+        title: 'Mute All Café Ambience',
+        subtitle: 'Turn off rain, café hum, vinyl, and fireplace layers',
+        category: 'Audio & Ambience',
+        keywords: ['stop ambience', 'silence', 'soundscape'],
+        iconName: 'mute',
+        onSelect: () => {
+          AMBIENT_TRACKS.forEach((track) => setAmbientVolume(track.id, 0));
+        },
+      });
+    }
+
+    CHIME_OPTIONS.forEach((chime) => {
+      cmds.push({
+        id: `chime-${chime.id}`,
+        title: `Chime: ${chime.label}`,
+        subtitle: chime.description,
+        category: 'Audio & Ambience',
+        keywords: ['chime', 'alarm', 'bell', 'sound', 'notification', chime.id],
+        badge: currentChime === chime.id ? 'Selected' : undefined,
+        iconName: 'sparkles',
+        onSelect: () => {
+          setSelectedChime(chime.id);
+          if (chime.id !== 'none') playCompletionChime(chime.id);
+        },
+      });
+    });
+
+    // ── Appearance & Settings Toggles ───────────────────────────────────────
+    cmds.push({
+      id: 'theme-toggle',
+      title: isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+      subtitle: 'Toggle light and dark interface theme',
+      category: 'Appearance',
+      keywords: ['theme', 'dark', 'light', 'night', 'color'],
+      badge: isDarkMode ? 'Dark' : 'Light',
+      iconName: isDarkMode ? 'sun' : 'moon',
+      onSelect: () => {
+        const next = !isDarkMode;
+        setIsDarkMode(next);
+        saveDarkModePreference(next);
+      },
+    });
+
+    COFFEE_SHOP_IMAGES.forEach((img) => {
+      cmds.push({
+        id: `scene-${img.id}`,
+        title: `Scene: ${img.name}`,
+        subtitle: 'Change full-screen café background',
+        category: 'Appearance',
+        keywords: ['background', 'wallpaper', 'coffee', 'matcha', 'scene', 'theme'],
+        badge: selectedSceneId === img.id ? 'Active' : undefined,
+        iconName: 'image',
+        onSelect: () => {
+          setSelectedCoffeeShopImageId(img.id);
+          window.dispatchEvent(new CustomEvent('coffeeShopImageChanged'));
+        },
+      });
+    });
+
+    if (customBg) {
+      cmds.push({
+        id: 'scene-custom',
+        title: `Scene: ${customBg.name} (Custom)`,
+        subtitle: 'Use your uploaded custom café photo',
+        category: 'Appearance',
+        keywords: ['background', 'wallpaper', 'custom', 'photo', 'scene'],
+        badge: selectedSceneId === CUSTOM_SCENE_ID ? 'Active' : undefined,
+        iconName: 'image',
+        onSelect: () => {
+          setSelectedCoffeeShopImageId(CUSTOM_SCENE_ID);
+          window.dispatchEvent(new CustomEvent('coffeeShopImageChanged'));
+        },
+      });
+    }
+
+    cmds.push(
+      {
+        id: 'toggle-progress-cup',
+        title: showProgressCup ? 'Hide Brew Progress Cup' : 'Show Brew Progress Cup',
+        subtitle: 'Animated coffee mug fill indicator in focus mode',
+        category: 'Appearance',
+        keywords: ['mug', 'cup', 'progress', 'animation'],
+        badge: showProgressCup ? 'On' : 'Off',
+        iconName: 'coffee',
+        onSelect: () => setShowProgressCup(!showProgressCup),
+      },
+      {
+        id: 'toggle-ambient-lighting',
+        title: ambientLighting ? 'Disable Time-of-Day Lighting' : 'Enable Time-of-Day Lighting',
+        subtitle: 'Subtle morning, sunset, and night tint on background',
+        category: 'Appearance',
+        keywords: ['lighting', 'sunset', 'morning', 'night', 'tint'],
+        badge: ambientLighting ? 'On' : 'Off',
+        iconName: 'sunrise',
+        onSelect: () => setAmbientLightingEnabled(!ambientLighting),
+      },
+      {
+        id: 'toggle-wake-lock',
+        title: wakeLockEnabled ? 'Disable Keep Screen Awake' : 'Enable Keep Screen Awake',
+        subtitle: 'Prevent display sleep while timer is running',
+        category: 'Appearance',
+        keywords: ['wake lock', 'screen', 'sleep', 'display'],
+        badge: wakeLockEnabled ? 'On' : 'Off',
+        iconName: 'monitor',
+        onSelect: () => setWakeLockEnabled(!wakeLockEnabled),
+      },
+      {
+        id: 'toggle-auto-breaks',
+        title: cycleSettings.autoStartBreaks
+          ? 'Disable Auto-Start Breaks'
+          : 'Enable Auto-Start Breaks',
+        subtitle: 'Automatically begin break after each focus session',
+        category: 'Appearance',
+        keywords: ['cycle', 'pomodoro', 'auto', 'break'],
+        badge: cycleSettings.autoStartBreaks ? 'On' : 'Off',
+        iconName: 'repeat',
+        onSelect: () =>
+          setCycleSettings({ autoStartBreaks: !cycleSettings.autoStartBreaks }),
+      },
+      {
+        id: 'toggle-auto-focus',
+        title: cycleSettings.autoStartFocus
+          ? 'Disable Auto-Start Next Focus'
+          : 'Enable Auto-Start Next Focus',
+        subtitle: 'Automatically begin focus session after each break',
+        category: 'Appearance',
+        keywords: ['cycle', 'pomodoro', 'auto', 'focus'],
+        badge: cycleSettings.autoStartFocus ? 'On' : 'Off',
+        iconName: 'repeat',
+        onSelect: () =>
+          setCycleSettings({ autoStartFocus: !cycleSettings.autoStartFocus }),
+      }
+    );
+
+    // ── Navigation & Data ───────────────────────────────────────────────────
+    cmds.push(
+      {
+        id: 'nav-settings',
+        title: isSettingsOpen ? 'Close Settings' : 'Open Settings',
+        subtitle: 'Customize goals, cycles, audio, scenes, and backups',
+        category: 'Navigation & Data',
+        keywords: ['preferences', 'config', 'options'],
+        shortcut: 'S',
+        iconName: 'settings',
+        onSelect: () => {
+          setShowAnalytics(false);
+          setIsSettingsOpen((prev) => !prev);
+        },
+      },
+      {
+        id: 'nav-analytics',
+        title: showAnalytics ? 'Back to Timer' : 'Open Focus Analytics',
+        subtitle: showAnalytics
+          ? 'Return to main Pomodoro timer'
+          : 'View charts, 90-day heatmap, session history & insights',
+        category: 'Navigation & Data',
+        keywords: ['stats', 'charts', 'heatmap', 'history', 'report', 'streak'],
+        iconName: 'analytics',
+        onSelect: () => setShowAnalytics((prev) => !prev),
+      },
+      {
+        id: 'nav-shortcuts',
+        title: 'Show Keyboard Shortcuts',
+        subtitle: 'View all keyboard shortcuts cheat sheet',
+        category: 'Navigation & Data',
+        keywords: ['keys', 'hotkeys', 'help', 'guide'],
+        shortcut: '?',
+        iconName: 'keyboard',
+        onSelect: () => {
+          setShowAnalytics(false);
+          setIsShortcutsOpen(true);
+        },
+      },
+      {
+        id: 'data-export-json',
+        title: 'Export JSON Backup',
+        subtitle: 'Download tasks, sessions, and settings as JSON',
+        category: 'Navigation & Data',
+        keywords: ['backup', 'save', 'download', 'json', 'data'],
+        iconName: 'download',
+        onSelect: () => downloadJsonBackup(),
+      },
+      {
+        id: 'data-export-csv',
+        title: 'Export Sessions CSV',
+        subtitle: 'Download focus & break history as a spreadsheet CSV',
+        category: 'Navigation & Data',
+        keywords: ['csv', 'spreadsheet', 'excel', 'export', 'sessions'],
+        iconName: 'csv',
+        onSelect: () => downloadSessionsCsv(),
+      }
+    );
+
+    return cmds;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    timer.isRunning,
+    timer.timeRemaining,
+    sessionKind,
+    initialTime,
+    canFinishEarly,
+    elapsedSeconds,
+    todosSnapshot,
+    activeTaskId,
+    activeTask,
+    isTodoPanelOpen,
+    isAudioMuted,
+    currentSongIndex,
+    ambientVolumes,
+    isDarkMode,
+    showProgressCup,
+    wakeLockEnabled,
+    cycleSettings,
+    isSettingsOpen,
+    showAnalytics,
+    handleReset,
+    handleExtendSession,
+    handleFinishEarly,
+    handlePresetSelect,
+    setActiveTaskId,
+    setIsDarkMode,
+  ]);
+
+  // Show analytics view if requested (keep Spotlight CommandPalette accessible here too)
+  if (showAnalytics) {
+    return (
+      <>
+        <AnalyticsView onBack={() => setShowAnalytics(false)} />
+        <CommandPalette
+          isOpen={isCommandPaletteOpen}
+          onClose={() => setIsCommandPaletteOpen(false)}
+          commands={paletteCommands}
+          onQuickAddTask={handleQuickAddTask}
+        />
+      </>
+    );
+  }
 
   const currentSong = MUSIC_PLAYLIST[currentSongIndex];
   const activeAmbientCount = Object.values(ambientVolumes).filter((v) => v > 0.001).length;
@@ -917,8 +1480,20 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                     />
                   </div>
 
-                  {/* Settings, Analytics, and Shortcuts Buttons */}
+                  {/* Search, Settings, Analytics, and Shortcuts Buttons */}
                   <div className="flex flex-wrap justify-center gap-3 pb-8">
+                    <button
+                      onClick={() => setIsCommandPaletteOpen(true)}
+                      className="flex items-center gap-2 px-4 py-2 bg-white/90 hover:bg-white text-gray-900 rounded-lg transition-colors duration-200 shadow-lg backdrop-blur-sm focus:outline-none focus:ring-2 focus:ring-white/50"
+                      aria-label="Open command search"
+                      title="Spotlight search (⌘K / Ctrl+K)"
+                    >
+                      <Search className="w-5 h-5" />
+                      <span>Search</span>
+                      <kbd className="ml-0.5 px-1.5 py-0.5 text-[11px] font-mono font-semibold bg-gray-200/80 text-gray-700 rounded">
+                        ⌘K
+                      </kbd>
+                    </button>
                     <button
                       onClick={() => setIsSettingsOpen(true)}
                       className="flex items-center gap-2 px-4 py-2 bg-white/90 hover:bg-white text-gray-900 rounded-lg transition-colors duration-200 shadow-lg backdrop-blur-sm focus:outline-none focus:ring-2 focus:ring-white/50"
@@ -966,9 +1541,17 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           />
         )}
 
-        {/* Floating shortcuts & settings controls in full-screen running mode */}
+        {/* Floating search, shortcuts & settings controls in full-screen running mode */}
         {timer.isRunning && (
           <>
+            <button
+              onClick={() => setIsCommandPaletteOpen(true)}
+              className="fixed bottom-4 right-36 z-20 p-3 rounded-full bg-black/20 backdrop-blur-md hover:bg-black/30 text-white border border-white/20 focus:outline-none focus:ring-2 focus:ring-white/50 transition-all duration-200 shadow-lg hover:scale-110"
+              aria-label="Open command search"
+              title="Spotlight search (⌘K / Ctrl+K)"
+            >
+              <Search className="w-6 h-6" />
+            </button>
             <button
               onClick={() => setIsShortcutsOpen(true)}
               className="fixed bottom-4 right-20 z-20 p-3 rounded-full bg-black/20 backdrop-blur-md hover:bg-black/30 text-white border border-white/20 focus:outline-none focus:ring-2 focus:ring-white/50 transition-all duration-200 shadow-lg hover:scale-110"
@@ -994,6 +1577,14 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       <KeyboardShortcutsModal
         isOpen={isShortcutsOpen}
         onClose={() => setIsShortcutsOpen(false)}
+      />
+
+      {/* Spotlight Command Palette (⌘K / Ctrl+K) */}
+      <CommandPalette
+        isOpen={isCommandPaletteOpen}
+        onClose={() => setIsCommandPaletteOpen(false)}
+        commands={paletteCommands}
+        onQuickAddTask={handleQuickAddTask}
       />
 
       {/* Song Change Toast */}
