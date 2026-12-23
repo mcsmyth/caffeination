@@ -218,6 +218,11 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
   const [isTodoPanelOpen, setIsTodoPanelOpen] = useState<boolean>(false);
   const [showAnalytics, setShowAnalytics] = useState<boolean>(false);
+  const [resetConfirm, setResetConfirm] = useState<{
+    elapsedSeconds: number;
+    drinkId: BrewDrinkId;
+  } | null>(null);
+  const [isFocusHudIdle, setIsFocusHudIdle] = useState<boolean>(false);
 
   // Brew-a-Drink & Loyalty Punch Card state
   const [loyaltyState, setLoyaltyState] = useState<LoyaltyState>(() => getLoyaltyState());
@@ -479,17 +484,84 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     timer.completeNow();
   }, [initialTime, timer]);
 
+  const executeReset = useCallback(
+    (spillInfo?: { drinkId: BrewDrinkId; elapsedSeconds: number }) => {
+      if (spillInfo) {
+        recordSpilledDrink(spillInfo.drinkId, spillInfo.elapsedSeconds);
+      }
+      setResetConfirm(null);
+      extendedSecondsRef.current = 0;
+      setExtendedSeconds(0);
+      completedDurationOverrideRef.current = null;
+      timer.reset();
+    },
+    [timer]
+  );
+
   const handleReset = useCallback(() => {
     const totalPlanned = initialTime + extendedSecondsRef.current;
     const currentElapsed = Math.max(0, totalPlanned - timer.timeRemaining);
     if (sessionKind === 'focus' && !timer.isComplete && currentElapsed >= 60) {
-      recordSpilledDrink(effectiveDrink.id, currentElapsed);
+      setResetConfirm({ elapsedSeconds: currentElapsed, drinkId: effectiveDrink.id });
+      return;
     }
-    extendedSecondsRef.current = 0;
-    setExtendedSeconds(0);
-    completedDurationOverrideRef.current = null;
-    timer.reset();
-  }, [initialTime, sessionKind, effectiveDrink.id, timer]);
+    executeReset();
+  }, [initialTime, sessionKind, effectiveDrink.id, timer.isComplete, timer.timeRemaining, executeReset]);
+
+  // Apple HIG Deference: softly fade secondary HUD chrome after 3.5s of stillness during focus mode
+  useEffect(() => {
+    const anyOverlayOpen =
+      isSettingsOpen ||
+      isProfileOpen ||
+      isSignInOpen ||
+      isDrinkPickerOpen ||
+      isLoyaltyCardOpen ||
+      isShortcutsOpen ||
+      isCommandPaletteOpen ||
+      isTodoPanelOpen ||
+      resetConfirm !== null ||
+      summary !== null;
+
+    if (!timer.isRunning || anyOverlayOpen) {
+      setIsFocusHudIdle(false);
+      return;
+    }
+
+    let idleTimer: ReturnType<typeof setTimeout>;
+    const resetIdleTimer = () => {
+      setIsFocusHudIdle(false);
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        setIsFocusHudIdle(true);
+      }, 3500);
+    };
+
+    resetIdleTimer();
+    window.addEventListener('mousemove', resetIdleTimer, { passive: true });
+    window.addEventListener('pointerdown', resetIdleTimer, { passive: true });
+    window.addEventListener('touchstart', resetIdleTimer, { passive: true });
+    window.addEventListener('keydown', resetIdleTimer);
+
+    return () => {
+      clearTimeout(idleTimer);
+      window.removeEventListener('mousemove', resetIdleTimer);
+      window.removeEventListener('pointerdown', resetIdleTimer);
+      window.removeEventListener('touchstart', resetIdleTimer);
+      window.removeEventListener('keydown', resetIdleTimer);
+    };
+  }, [
+    timer.isRunning,
+    isSettingsOpen,
+    isProfileOpen,
+    isSignInOpen,
+    isDrinkPickerOpen,
+    isLoyaltyCardOpen,
+    isShortcutsOpen,
+    isCommandPaletteOpen,
+    isTodoPanelOpen,
+    resetConfirm,
+    summary,
+  ]);
 
   const handleCompleteActiveTask = () => {
     if (!activeTask) return;
@@ -738,7 +810,9 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       if (e.key === 'Escape') {
-        if (isCommandPaletteOpen) {
+        if (resetConfirm !== null) {
+          setResetConfirm(null);
+        } else if (isCommandPaletteOpen) {
           setIsCommandPaletteOpen(false);
         } else if (isSignInOpen) {
           setIsSignInOpen(false);
@@ -763,6 +837,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       }
 
       if (
+        resetConfirm !== null ||
         isCommandPaletteOpen ||
         isProfileOpen ||
         isSignInOpen ||
@@ -816,6 +891,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     timer,
     handleReset,
     handleExtendSession,
+    resetConfirm,
     isCommandPaletteOpen,
     isSignInOpen,
     isDrinkPickerOpen,
@@ -1465,11 +1541,15 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       {/* Coffee Shop Full Screen View - Always visible */}
       <div className="fixed inset-0 z-0">
         <CoffeeMug>
-          {/* ── RUNNING MODE — Distraction-free centered flex layout ── */}
+          {/* ── RUNNING MODE — Apple HIG Deference with 3.5s HUD auto-fade ── */}
           {timer.isRunning && (
             <div className="relative z-20 h-full w-full flex flex-col items-center justify-center px-4 py-16">
               {/* Top Center: Frosted Mode Bar + Active Task Pill */}
-              <div className="fixed top-4 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 max-w-[92vw]">
+              <div
+                className={`fixed top-4 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 max-w-[92vw] transition-opacity duration-500 ${
+                  isFocusHudIdle ? 'opacity-0 pointer-events-none' : 'opacity-100'
+                }`}
+              >
                 <ModeSelector
                   selectedTime={initialTime}
                   selectedKind={sessionKind}
@@ -1478,7 +1558,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
 
                 {sessionKind === 'focus' && activeTask && featureAccess.todoList && (
                   <div
-                    className="flex items-center gap-2 max-w-md px-3.5 py-1.5 rounded-full bg-black/40 backdrop-blur-md border border-white/15 text-white shadow-lg"
+                    className="flex items-center gap-2 max-w-md min-h-[40px] px-3.5 py-1.5 rounded-full hig-glass text-white"
                     role="status"
                     aria-label={`Focusing on ${activeTask.text}`}
                   >
@@ -1498,7 +1578,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                     <button
                       type="button"
                       onClick={handleCompleteActiveTask}
-                      className="p-1 rounded-full hover:bg-emerald-500/25 text-emerald-300 hover:text-emerald-200 transition-colors flex-shrink-0"
+                      className="p-1.5 rounded-full hover:bg-emerald-500/25 text-emerald-300 hover:text-emerald-200 transition-colors flex-shrink-0"
                       title="Mark task complete"
                       aria-label={`Mark "${activeTask.text}" complete`}
                     >
@@ -1507,7 +1587,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                     <button
                       type="button"
                       onClick={() => setActiveTaskId(null)}
-                      className="p-1 rounded-full hover:bg-white/15 text-white/65 hover:text-white transition-colors flex-shrink-0"
+                      className="p-1.5 rounded-full hover:bg-white/15 text-white/65 hover:text-white transition-colors flex-shrink-0"
                       title="Unpin active task"
                       aria-label="Unpin active task"
                     >
@@ -1517,7 +1597,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                 )}
               </div>
 
-              {/* Top Right: Live-Brewing Anime Progress Cup */}
+              {/* Top Right: Live-Brewing Anime Progress Cup (always visible as gentle visual anchor) */}
               {showProgressCup && (
                 <div className="fixed top-4 right-4 z-20">
                   <CoffeeProgressCup
@@ -1537,7 +1617,11 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                   overlay={true}
                 />
 
-                <div className="flex flex-col items-center gap-3">
+                <div
+                  className={`flex flex-col items-center gap-3 transition-opacity duration-500 ${
+                    isFocusHudIdle ? 'opacity-20 hover:opacity-100' : 'opacity-100'
+                  }`}
+                >
                   <TimerControls
                     isRunning={timer.isRunning}
                     isComplete={timer.isComplete}
@@ -1549,11 +1633,15 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                   />
 
                   {/* Subtle Mid-Session Quick Actions (+5 min / Finish & log) */}
-                  <div className="flex items-center gap-2">
+                  <div
+                    className={`flex items-center gap-2 transition-opacity duration-500 ${
+                      isFocusHudIdle ? 'opacity-0 pointer-events-none' : 'opacity-100'
+                    }`}
+                  >
                     <button
                       type="button"
                       onClick={handleExtendSession}
-                      className="flex items-center gap-1 px-3 py-1 rounded-full bg-black/35 hover:bg-black/55 text-white/85 hover:text-white text-xs font-medium border border-white/15 backdrop-blur-md transition-colors"
+                      className="flex items-center gap-1 min-h-[36px] px-3.5 py-1 rounded-full hig-glass-interactive text-white/85 hover:text-white text-xs font-medium"
                       title="Add 5 minutes (+)"
                       aria-label="Add 5 minutes to timer"
                     >
@@ -1564,7 +1652,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                       <button
                         type="button"
                         onClick={handleFinishEarly}
-                        className="flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-600/75 hover:bg-emerald-600/95 text-white text-xs font-medium border border-white/15 backdrop-blur-md transition-colors"
+                        className="flex items-center gap-1 min-h-[36px] px-3.5 py-1 rounded-full bg-emerald-600/80 hover:bg-emerald-600 text-white text-xs font-medium border border-white/15 backdrop-blur-md transition-colors"
                         title="Finish session now and log elapsed time"
                         aria-label="Finish session early and log time"
                       >
@@ -1577,7 +1665,9 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
 
                 {/* Whisper-quiet Pomodoro Cycle Dots */}
                 <div
-                  className="flex items-center gap-1.5 opacity-80"
+                  className={`flex items-center gap-1.5 transition-opacity duration-500 ${
+                    isFocusHudIdle ? 'opacity-30' : 'opacity-80'
+                  }`}
                   title={`Cycle ${completedFocusInCycle} of ${cycleSettings.sessionsPerCycle} before long break`}
                   aria-label={`Cycle ${completedFocusInCycle} of ${cycleSettings.sessionsPerCycle}`}
                 >
@@ -1594,7 +1684,11 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
 
               {/* Bottom Left: Subtle Now Playing Pill */}
               {showNowPlaying && (
-                <div className="fixed bottom-5 left-5 z-20 flex items-center gap-2 h-9 px-3.5 rounded-full bg-black/35 backdrop-blur-md border border-white/15 text-white/90 text-xs shadow-lg max-w-[60vw] sm:max-w-xs">
+                <div
+                  className={`fixed bottom-5 left-5 z-20 flex items-center gap-2 min-h-[44px] px-4 rounded-full hig-glass text-white/90 text-xs max-w-[60vw] sm:max-w-xs transition-opacity duration-500 ${
+                    isFocusHudIdle ? 'opacity-0 pointer-events-none' : 'opacity-100'
+                  }`}
+                >
                   <Music className="w-3.5 h-3.5 text-amber-300 flex-shrink-0" />
                   <span className="truncate font-medium">
                     {musicVolume > 0 && currentSong
@@ -1614,7 +1708,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           {/* ── IDLE MODE — Serene, scroll-free single-screen café workspace ── */}
           {!timer.isRunning && (
             <div className="relative z-20 h-full w-full flex flex-col">
-              {/* Quiet Unified Top Bar */}
+              {/* Quiet Unified Top Bar (44pt HIG targets) */}
               <header className="fixed top-0 inset-x-0 z-30 flex items-center justify-between gap-3 px-4 sm:px-6 py-4 pointer-events-none">
                 {/* Left: Minimal Wordmark + Inline Streak/Goal (signed-in) */}
                 <div className="flex items-center gap-3 pointer-events-auto min-w-0">
@@ -1632,12 +1726,12 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                   )}
                 </div>
 
-                {/* Right: Compact Smoked-Glass Status Chips (Brew, Stamps, Profile/Sign In) */}
+                {/* Right: Compact 44pt Vibrancy Glass Status Chips (Brew, Stamps, Profile/Sign In) */}
                 <div className="flex items-center gap-2 pointer-events-auto">
                   <button
                     type="button"
                     onClick={() => setIsDrinkPickerOpen(true)}
-                    className="inline-flex items-center gap-1.5 h-9 pl-2 pr-2.5 sm:pr-3 rounded-full bg-black/35 hover:bg-black/50 backdrop-blur-md border border-white/15 text-white text-xs font-medium shadow-md transition-all focus:outline-none focus:ring-2 focus:ring-amber-400/70"
+                    className="inline-flex items-center gap-1.5 min-h-[44px] pl-2.5 pr-3 sm:pr-3.5 rounded-full hig-glass-interactive text-white text-xs font-medium focus:outline-none focus:ring-2 focus:ring-amber-400/75"
                     title={`Brewing: ${effectiveDrink.name} — Click to change drink`}
                     aria-label={`Choose drink to brew. Currently ${effectiveDrink.name}`}
                   >
@@ -1655,7 +1749,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                   <button
                     type="button"
                     onClick={() => setIsLoyaltyCardOpen(true)}
-                    className="relative inline-flex items-center gap-1.5 h-9 pl-2 pr-3 rounded-full bg-black/35 hover:bg-black/50 backdrop-blur-md border border-white/15 text-amber-200 text-xs font-medium shadow-md transition-all focus:outline-none focus:ring-2 focus:ring-amber-400/70"
+                    className="relative inline-flex items-center gap-1.5 min-h-[44px] pl-2.5 pr-3.5 rounded-full hig-glass-interactive text-amber-200 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-amber-400/75"
                     title={`Loyalty Card #${loyaltyState.completedCards + 1}: ${getCurrentCardStamps(loyaltyState)}/${STAMPS_PER_CARD} stamps${todayTray.length > 0 ? ` · ${todayTray.length} on Today's Tray` : ''}`}
                     aria-label={`Open Loyalty Punch Card (${getCurrentCardStamps(loyaltyState)} of ${STAMPS_PER_CARD} stamps)`}
                   >
@@ -1679,7 +1773,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                       <button
                         type="button"
                         onClick={() => setIsSignInOpen(true)}
-                        className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-black/35 hover:bg-black/50 backdrop-blur-md border border-white/15 text-white/90 hover:text-white text-xs font-medium shadow-md transition-all focus:outline-none focus:ring-2 focus:ring-amber-400/70"
+                        className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-full hig-glass-interactive text-white/90 hover:text-white text-xs font-medium focus:outline-none focus:ring-2 focus:ring-amber-400/75"
                         aria-label="Open sign in dialog"
                       >
                         <LogIn className="w-3.5 h-3.5 text-amber-300" />
@@ -1727,7 +1821,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                       <button
                         type="button"
                         onClick={handleExtendSession}
-                        className="flex items-center gap-1 px-3 py-1 rounded-full bg-black/35 hover:bg-black/55 text-white/90 text-xs font-medium border border-white/15 backdrop-blur-md transition-colors"
+                        className="flex items-center gap-1 min-h-[36px] px-3.5 py-1 rounded-full hig-glass-interactive text-white/90 text-xs font-medium"
                       >
                         <Plus className="w-3 h-3" />
                         <span>+5 min</span>
@@ -1735,7 +1829,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                       <button
                         type="button"
                         onClick={handleFinishEarly}
-                        className="flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-600/80 hover:bg-emerald-600 text-white text-xs font-medium border border-white/15 backdrop-blur-md transition-colors"
+                        className="flex items-center gap-1 min-h-[36px] px-3.5 py-1 rounded-full bg-emerald-600/80 hover:bg-emerald-600 text-white text-xs font-medium border border-white/15 backdrop-blur-md transition-colors"
                       >
                         <Check className="w-3 h-3" />
                         <span>
@@ -1746,15 +1840,15 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                   )}
                 </div>
 
-                {/* Single-Line Focus Task Pill (opens slide-over drawer; muted lock chip for guests) */}
+                {/* Single-Line Focus Task Pill (44pt HIG hit target) */}
                 {featureAccess.todoList ? (
                   activeTask ? (
-                    <div className="inline-flex items-center gap-2 max-w-[90vw] sm:max-w-md h-10 pl-3.5 pr-2 rounded-full bg-black/35 backdrop-blur-md border border-white/15 text-white shadow-lg">
+                    <div className="inline-flex items-center gap-2 max-w-[90vw] sm:max-w-md min-h-[44px] pl-4 pr-2 rounded-full hig-glass text-white">
                       <CircleDot className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
                       <button
                         type="button"
                         onClick={() => setIsTodoPanelOpen(true)}
-                        className="text-xs sm:text-sm font-medium truncate hover:text-amber-200 transition-colors text-left"
+                        className="min-h-[40px] text-xs sm:text-sm font-medium truncate hover:text-amber-200 transition-colors text-left"
                         title="Open tasks drawer (T)"
                       >
                         {activeTask.text}
@@ -1762,16 +1856,16 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                       <button
                         type="button"
                         onClick={handleCompleteActiveTask}
-                        className="p-1 rounded-full hover:bg-emerald-500/25 text-emerald-300 hover:text-emerald-200 transition-colors flex-shrink-0"
+                        className="p-2 rounded-full hover:bg-emerald-500/25 text-emerald-300 hover:text-emerald-200 transition-colors flex-shrink-0"
                         title="Mark task complete"
                         aria-label={`Mark "${activeTask.text}" complete`}
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <CheckCircle2 className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
                         onClick={() => setActiveTaskId(null)}
-                        className="p-1 rounded-full hover:bg-white/15 text-white/60 hover:text-white transition-colors flex-shrink-0"
+                        className="p-2 rounded-full hover:bg-white/15 text-white/60 hover:text-white transition-colors flex-shrink-0"
                         title="Unpin active task"
                         aria-label="Unpin active task"
                       >
@@ -1782,7 +1876,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                     <button
                       type="button"
                       onClick={() => setIsTodoPanelOpen(true)}
-                      className="inline-flex items-center gap-2 h-10 px-4 rounded-full bg-black/30 hover:bg-black/45 backdrop-blur-md border border-white/15 text-white/80 hover:text-white text-xs sm:text-sm font-medium shadow-md transition-all focus:outline-none focus:ring-2 focus:ring-amber-400/70"
+                      className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-full hig-glass-interactive text-white/85 hover:text-white text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-amber-400/75"
                       aria-label="Open focus tasks drawer"
                       title="Manage tasks (T)"
                     >
@@ -1800,7 +1894,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                     <button
                       type="button"
                       onClick={() => setIsSignInOpen(true)}
-                      className="inline-flex items-center gap-2 h-9 px-3.5 rounded-full bg-black/25 hover:bg-black/40 backdrop-blur-md border border-white/10 text-white/45 hover:text-white/75 text-xs font-medium transition-all focus:outline-none focus:ring-2 focus:ring-amber-400/60"
+                      className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-full bg-black/25 hover:bg-black/40 backdrop-blur-md border border-white/10 text-white/45 hover:text-white/75 text-xs font-medium transition-all focus:outline-none focus:ring-2 focus:ring-amber-400/60"
                       aria-label="Sign in to unlock Todo List and task tracking"
                       title="Sign in to organize focus tasks"
                     >
@@ -1842,19 +1936,22 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
             isOpen={isTodoPanelOpen}
             onOpenChange={setIsTodoPanelOpen}
             showFloatingToggle={timer.isRunning}
+            dimmed={isFocusHudIdle}
           />
         )}
 
-        {/* Single Unified Minimal Floating Utility Dock (Bottom-Right) */}
+        {/* Single Unified Minimal Floating Utility Dock (Bottom-Right, 44pt HIG hit targets) */}
         <div
-          className="fixed bottom-5 right-5 z-30 flex items-center gap-1 p-1 rounded-full bg-black/35 backdrop-blur-md border border-white/15 shadow-xl"
+          className={`fixed bottom-5 right-5 z-30 flex items-center gap-1 p-1 rounded-full hig-glass transition-opacity duration-500 ${
+            isFocusHudIdle ? 'opacity-0 pointer-events-none' : 'opacity-100'
+          }`}
           role="toolbar"
           aria-label="Workspace tools"
         >
           <button
             type="button"
             onClick={() => setIsCommandPaletteOpen(true)}
-            className="flex items-center gap-1.5 h-9 px-3 rounded-full text-white/85 hover:text-white hover:bg-white/10 transition-colors focus:outline-none focus:ring-2 focus:ring-amber-400/70"
+            className="flex items-center justify-center gap-1.5 min-w-[44px] min-h-[44px] px-3 rounded-full text-white/85 hover:text-white hover:bg-white/10 active:scale-95 transition-all focus:outline-none focus:ring-2 focus:ring-amber-400/75"
             aria-label="Open command search"
             title="Command search (⌘K / Ctrl+K)"
           >
@@ -1866,7 +1963,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
             <button
               type="button"
               onClick={() => setShowAnalytics(true)}
-              className="flex items-center justify-center w-9 h-9 rounded-full text-white/85 hover:text-white hover:bg-white/10 transition-colors focus:outline-none focus:ring-2 focus:ring-amber-400/70"
+              className="flex items-center justify-center w-11 h-11 rounded-full text-white/85 hover:text-white hover:bg-white/10 active:scale-95 transition-all focus:outline-none focus:ring-2 focus:ring-amber-400/75"
               aria-label="View Analytics"
               title="Focus Analytics"
             >
@@ -1877,7 +1974,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           <button
             type="button"
             onClick={() => setIsSettingsOpen(true)}
-            className="flex items-center justify-center w-9 h-9 rounded-full text-white/85 hover:text-white hover:bg-white/10 transition-colors focus:outline-none focus:ring-2 focus:ring-amber-400/70"
+            className="flex items-center justify-center w-11 h-11 rounded-full text-white/85 hover:text-white hover:bg-white/10 active:scale-95 transition-all focus:outline-none focus:ring-2 focus:ring-amber-400/75"
             aria-label="Open settings"
             title="Settings (S)"
           >
@@ -1971,6 +2068,67 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           setIsLoyaltyCardOpen(true);
         }}
       />
+
+      {/* Apple HIG Destructive Action Alert — confirms resetting an active brew (>=60s) */}
+      {resetConfirm && (
+        <>
+          <div
+            className="fixed inset-0 z-[80] bg-black/50 backdrop-blur-sm animate-in fade-in duration-150"
+            onClick={() => setResetConfirm(null)}
+            aria-hidden="true"
+          />
+          <div className="fixed inset-0 z-[85] flex items-center justify-center p-4 pointer-events-none">
+            <div
+              className="pointer-events-auto w-full max-w-[300px] rounded-2xl bg-white/95 dark:bg-[#1c1c1e]/95 backdrop-blur-2xl border border-black/5 dark:border-white/10 shadow-2xl overflow-hidden text-center animate-in fade-in zoom-in-95 duration-150"
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="reset-alert-title"
+              aria-describedby="reset-alert-desc"
+            >
+              <div className="px-5 pt-5 pb-4 flex flex-col items-center">
+                <div className="w-12 h-12 rounded-2xl bg-amber-100/80 dark:bg-amber-950/50 flex items-center justify-center mb-3">
+                  <AnimeDrinkIcon
+                    drinkId={resetConfirm.drinkId}
+                    size={42}
+                    spilled={true}
+                    steaming={false}
+                    sparkles={false}
+                  />
+                </div>
+                <h3
+                  id="reset-alert-title"
+                  className="text-[17px] font-semibold text-gray-900 dark:text-white leading-snug"
+                >
+                  Reset Focus Session?
+                </h3>
+                <p
+                  id="reset-alert-desc"
+                  className="text-[13px] text-gray-600 dark:text-gray-300 mt-1.5 leading-relaxed"
+                >
+                  Resetting now will spill your {getBrewDrinkById(resetConfirm.drinkId).name} and
+                  clear {Math.max(1, Math.round(resetConfirm.elapsedSeconds / 60))} min of focus.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 border-t border-gray-200/80 dark:border-white/10 divide-x divide-gray-200/80 dark:divide-white/10">
+                <button
+                  type="button"
+                  onClick={() => setResetConfirm(null)}
+                  className="min-h-[44px] px-3 text-[15px] font-semibold text-blue-600 dark:text-blue-400 hover:bg-gray-100/80 dark:hover:bg-white/5 transition-colors focus:outline-none focus:ring-2 focus:ring-inset focus:ring-blue-500"
+                >
+                  Keep Brewing
+                </button>
+                <button
+                  type="button"
+                  onClick={() => executeReset(resetConfirm)}
+                  className="min-h-[44px] px-3 text-[15px] font-medium text-red-600 dark:text-red-400 hover:bg-red-50/80 dark:hover:bg-red-950/30 transition-colors focus:outline-none focus:ring-2 focus:ring-inset focus:ring-red-500"
+                >
+                  Reset &amp; Spill
+                </button>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
     </>
   );
 };

@@ -12,6 +12,7 @@ interface TodoListPanelProps {
   isOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
   showFloatingToggle?: boolean;
+  dimmed?: boolean;
 }
 
 export const TodoListPanel: React.FC<TodoListPanelProps> = ({
@@ -24,6 +25,7 @@ export const TodoListPanel: React.FC<TodoListPanelProps> = ({
   isOpen: controlledOpen,
   onOpenChange,
   showFloatingToggle,
+  dimmed = false,
 }) => {
   const [internalOpen, setInternalOpen] = useState<boolean>(false);
   const [reloadTrigger, setReloadTrigger] = useState<number>(0);
@@ -52,12 +54,14 @@ export const TodoListPanel: React.FC<TodoListPanelProps> = ({
 
   return (
     <>
-      {/* Subtle floating toggle button — shown in running mode */}
+      {/* Subtle 44pt floating toggle button — shown in running mode, participates in HUD auto-fade */}
       {shouldShowToggle && (
         <button
           type="button"
           onClick={togglePanel}
-          className="fixed top-4 left-4 z-30 flex items-center justify-center w-10 h-10 rounded-full bg-black/35 hover:bg-black/55 backdrop-blur-md text-white/90 hover:text-white border border-white/15 focus:outline-none focus:ring-2 focus:ring-amber-400/70 transition-all duration-200 shadow-lg"
+          className={`fixed top-4 left-4 z-30 flex items-center justify-center w-11 h-11 rounded-full hig-glass-interactive text-white/90 hover:text-white focus:outline-none focus:ring-2 focus:ring-amber-400/75 ${
+            dimmed && !isOpen ? 'opacity-0 pointer-events-none' : 'opacity-100'
+          }`}
           aria-label={isOpen ? 'Close tasks drawer' : 'Open tasks drawer'}
           title="Tasks (T)"
         >

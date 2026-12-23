@@ -22,14 +22,14 @@ export const TimerControls: React.FC<TimerControlsProps> = ({
   sessionId = 0,
 }) => {
   if (overlay) {
-    // Minimal floating controls: luminous primary Play/Pause + smoked-glass secondary actions
+    // Apple HIG floating controls: luminous primary Play/Pause (56pt) + vibrancy glass secondary actions (48pt)
     return (
       <div className="flex justify-center items-center gap-3">
         {!isRunning ? (
           <button
             type="button"
             onClick={onStart}
-            className="flex items-center justify-center w-14 h-14 rounded-full bg-white hover:bg-amber-50 text-gray-900 transition-all duration-200 shadow-xl hover:scale-105 focus:outline-none focus:ring-2 focus:ring-amber-400/80"
+            className="flex items-center justify-center w-14 h-14 rounded-full bg-white hover:bg-amber-50 text-gray-900 transition-all duration-200 shadow-xl hover:scale-105 active:scale-95 focus:outline-none focus:ring-2 focus:ring-amber-400/80"
             aria-label="Start timer"
             title="Start (Space)"
           >
@@ -39,7 +39,7 @@ export const TimerControls: React.FC<TimerControlsProps> = ({
           <button
             type="button"
             onClick={onPause}
-            className="flex items-center justify-center w-14 h-14 rounded-full bg-white hover:bg-amber-50 text-gray-900 transition-all duration-200 shadow-xl hover:scale-105 focus:outline-none focus:ring-2 focus:ring-amber-400/80"
+            className="flex items-center justify-center w-14 h-14 rounded-full bg-white hover:bg-amber-50 text-gray-900 transition-all duration-200 shadow-xl hover:scale-105 active:scale-95 focus:outline-none focus:ring-2 focus:ring-amber-400/80"
             aria-label="Pause timer"
             title="Pause (Space)"
           >
@@ -49,7 +49,7 @@ export const TimerControls: React.FC<TimerControlsProps> = ({
         <button
           type="button"
           onClick={onReset}
-          className="flex items-center justify-center w-12 h-12 rounded-full bg-black/35 hover:bg-black/55 backdrop-blur-md border border-white/15 text-white/90 hover:text-white transition-all duration-200 shadow-lg hover:scale-105 focus:outline-none focus:ring-2 focus:ring-amber-400/70"
+          className="flex items-center justify-center w-12 h-12 rounded-full hig-glass-interactive text-white/90 hover:text-white focus:outline-none focus:ring-2 focus:ring-amber-400/75"
           aria-label="Reset timer"
           title="Reset (R)"
         >

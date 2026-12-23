@@ -39,7 +39,7 @@ export const DailyStatsBar: React.FC = () => {
   const goalReached = todaySeconds >= goalSeconds;
 
   return (
-    <div className="inline-flex items-center gap-2.5 h-9 px-3 rounded-full bg-black/35 backdrop-blur-md border border-white/15 text-white/90 shadow-md">
+    <div className="inline-flex items-center gap-2.5 min-h-[44px] px-3.5 rounded-full hig-glass text-white/90">
       <div
         className="flex items-center gap-1.5"
         title={`Current streak: ${streak.current} day${streak.current === 1 ? '' : 's'} (Longest: ${streak.longest})`}

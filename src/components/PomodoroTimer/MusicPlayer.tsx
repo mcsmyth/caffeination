@@ -293,17 +293,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ isRunning, sessionId, 
   const currentSong = MUSIC_PLAYLIST[currentSongIndex];
   const showPlaylistControls = MUSIC_PLAYLIST.length > 1;
 
-  // Compact mode - matches unified smoked-glass secondary controls
+  // Compact mode - Apple HIG vibrancy glass secondary controls (48pt)
   if (compact) {
     return (
       <div className="flex items-center gap-2.5">
         <button
           type="button"
           onClick={toggleMute}
-          className={`flex items-center justify-center w-12 h-12 rounded-full backdrop-blur-md border transition-all duration-200 shadow-lg hover:scale-105 focus:outline-none focus:ring-2 focus:ring-amber-400/70 ${
-            isMuted || hasError
-              ? 'bg-black/35 hover:bg-black/55 border-white/15 text-white/55 hover:text-white/85'
-              : 'bg-black/40 hover:bg-black/60 border-amber-300/35 text-amber-300'
+          className={`flex items-center justify-center w-12 h-12 rounded-full hig-glass-interactive focus:outline-none focus:ring-2 focus:ring-amber-400/75 ${
+            isMuted || hasError ? 'text-white/55 hover:text-white/85' : 'text-amber-300'
           }`}
           aria-label={isMuted ? 'Unmute music' : 'Mute music'}
           title={
@@ -320,7 +318,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ isRunning, sessionId, 
           <button
             type="button"
             onClick={skipToNextSong}
-            className="flex items-center justify-center w-12 h-12 rounded-full bg-black/35 hover:bg-black/55 backdrop-blur-md border border-white/15 text-white/85 hover:text-white transition-all duration-200 shadow-lg hover:scale-105 focus:outline-none focus:ring-2 focus:ring-amber-400/70"
+            className="flex items-center justify-center w-12 h-12 rounded-full hig-glass-interactive text-white/85 hover:text-white focus:outline-none focus:ring-2 focus:ring-amber-400/75"
             aria-label="Skip to next song"
             title={`Next track (N)${currentSong ? ` — ${currentSong.title || currentSong.filename} (${currentSongIndex + 1}/${MUSIC_PLAYLIST.length})` : ''}`}
           >
