@@ -1,12 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { getImageById, getCoffeeShopImageUrl } from '../../config/coffeeShopImages';
 import {
-  CUSTOM_SCENE_ID,
   getAmbientLightingEnabled,
   getSelectedCoffeeShopImageId,
   VISUAL_PREFS_CHANGED_EVENT,
 } from '../../utils/settingsUtils';
-import { getCachedCustomBackground } from '../../db/store';
 
 interface CoffeeMugProps {
   children?: React.ReactNode;
@@ -31,12 +29,6 @@ const getTimeOfDayTint = (hour: number): string => {
 
 export const resolveCoffeeShopBackgroundUrl = (): string => {
   const selectedImageId = getSelectedCoffeeShopImageId();
-  if (selectedImageId === CUSTOM_SCENE_ID) {
-    const custom = getCachedCustomBackground();
-    if (custom?.dataUrl) {
-      return custom.dataUrl;
-    }
-  }
   const selectedImage = getImageById(selectedImageId) ?? getImageById('coffee-shop-1');
   return selectedImage ? getCoffeeShopImageUrl(selectedImage.filename) : '';
 };

@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Coffee, Flame, Target, CheckCircle2, Play } from 'lucide-react';
+import { X, Coffee, Flame, Target, CheckCircle2, Play, Lock, BarChart3 } from 'lucide-react';
+import { useAuth } from '../../contexts/AuthContext';
+import { getFeatureAccess } from '../../utils/featureAccess';
 import { loadTodos } from '../../utils/todoUtils';
 import { getStreakData } from '../../utils/streakUtils';
 import { getDailyGoalMinutes, getTodayFocusSeconds } from '../../utils/goalsUtils';
@@ -15,6 +17,7 @@ interface SessionSummaryModalProps {
   onClose: () => void;
   onStartBreak: (breakSeconds: number) => void;
   onStartFocus?: () => void;
+  onOpenSignIn?: () => void;
 }
 
 const formatDuration = (seconds: number): string => {
@@ -36,7 +39,12 @@ export const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
   onClose,
   onStartBreak,
   onStartFocus,
+  onOpenSignIn,
 }) => {
+  const { user, isConfigured: isCloudConfigured, signInWithGoogle } = useAuth();
+  const access = getFeatureAccess(Boolean(user));
+  const showProgressMetrics = access.streaks && access.dailyGoals;
+
   const [snapshot, setSnapshot] = useState(() => ({
     streak: getStreakData(),
     todayFocus: getTodayFocusSeconds(),
@@ -44,14 +52,14 @@ export const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
   }));
 
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && showProgressMetrics) {
       setSnapshot({
         streak: getStreakData(),
         todayFocus: getTodayFocusSeconds(),
         goalMinutes: getDailyGoalMinutes(),
       });
     }
-  }, [isOpen, sessionId]);
+  }, [isOpen, sessionId, showProgressMetrics]);
 
   const sessionTasks = useMemo(() => {
     if (!isOpen) return [];
@@ -108,51 +116,76 @@ export const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
           </div>
 
           <div className="px-6 py-5 space-y-4">
-            <div className="grid grid-cols-2 gap-3">
-              <div className="bg-amber-50 dark:bg-amber-950/30 rounded-lg p-3">
-                <div className="flex items-center gap-1.5 text-amber-700 dark:text-amber-300 text-xs font-medium">
-                  <Flame className="w-3.5 h-3.5" />
-                  Streak
-                </div>
-                <div className="text-2xl font-bold text-gray-900 dark:text-gray-100 mt-1">
-                  {snapshot.streak.current} {snapshot.streak.current === 1 ? 'day' : 'days'}
-                </div>
-                {snapshot.streak.longest > snapshot.streak.current && (
-                  <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                    Best: {snapshot.streak.longest}
+            {showProgressMetrics ? (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="bg-amber-50 dark:bg-amber-950/30 rounded-lg p-3">
+                    <div className="flex items-center gap-1.5 text-amber-700 dark:text-amber-300 text-xs font-medium">
+                      <Flame className="w-3.5 h-3.5" />
+                      Streak
+                    </div>
+                    <div className="text-2xl font-bold text-gray-900 dark:text-gray-100 mt-1">
+                      {snapshot.streak.current} {snapshot.streak.current === 1 ? 'day' : 'days'}
+                    </div>
+                    {snapshot.streak.longest > snapshot.streak.current && (
+                      <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                        Best: {snapshot.streak.longest}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
 
-              <div className="bg-blue-50 dark:bg-blue-950/30 rounded-lg p-3">
-                <div className="flex items-center gap-1.5 text-blue-700 dark:text-blue-300 text-xs font-medium">
-                  <Target className="w-3.5 h-3.5" />
-                  Daily Goal
+                  <div className="bg-blue-50 dark:bg-blue-950/30 rounded-lg p-3">
+                    <div className="flex items-center gap-1.5 text-blue-700 dark:text-blue-300 text-xs font-medium">
+                      <Target className="w-3.5 h-3.5" />
+                      Daily Goal
+                    </div>
+                    <div className="text-2xl font-bold text-gray-900 dark:text-gray-100 mt-1">
+                      {goalPct}%
+                    </div>
+                    <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                      {formatDuration(snapshot.todayFocus)} / {snapshot.goalMinutes}m
+                    </div>
+                  </div>
                 </div>
-                <div className="text-2xl font-bold text-gray-900 dark:text-gray-100 mt-1">
-                  {goalPct}%
-                </div>
-                <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                  {formatDuration(snapshot.todayFocus)} / {snapshot.goalMinutes}m
-                </div>
-              </div>
-            </div>
 
-            <div>
-              <div className="h-2 w-full bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
-                <div
-                  className={`h-full transition-all duration-500 ${
-                    goalReached ? 'bg-green-500' : 'bg-blue-500'
-                  }`}
-                  style={{ width: `${goalPct}%` }}
-                />
-              </div>
-              {goalReached && (
-                <p className="text-xs text-green-600 dark:text-green-400 font-medium mt-1.5">
-                  🎉 Daily goal reached!
-                </p>
-              )}
-            </div>
+                <div>
+                  <div className="h-2 w-full bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-500 ${
+                        goalReached ? 'bg-green-500' : 'bg-blue-500'
+                      }`}
+                      style={{ width: `${goalPct}%` }}
+                    />
+                  </div>
+                  {goalReached && (
+                    <p className="text-xs text-green-600 dark:text-green-400 font-medium mt-1.5">
+                      🎉 Daily goal reached!
+                    </p>
+                  )}
+                </div>
+              </>
+            ) : (
+              isCloudConfigured && (
+                <div className="rounded-xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 p-4 space-y-2.5">
+                  <div className="flex items-center gap-2 text-amber-800 dark:text-amber-300 text-xs font-semibold">
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Unlock Streaks, Daily Goals &amp; Analytics</span>
+                  </div>
+                  <p className="text-xs text-gray-600 dark:text-gray-400 leading-relaxed">
+                    Sign in with Google to save this session to your private profile, track daily
+                    focus streaks, and explore 90-day analytics.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => (onOpenSignIn ? onOpenSignIn() : void signInWithGoogle())}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500 hover:bg-amber-600 text-white transition-colors"
+                  >
+                    <BarChart3 className="w-3.5 h-3.5" />
+                    <span>Sign in to unlock</span>
+                  </button>
+                </div>
+              )
+            )}
 
             {sessionTasks.length > 0 && (
               <div>

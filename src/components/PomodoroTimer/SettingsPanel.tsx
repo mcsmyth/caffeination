@@ -17,15 +17,18 @@ import {
   Upload,
   Download,
   FileSpreadsheet,
-  Trash2,
   Monitor,
   Sunrise,
   Database,
+  Cloud,
+  User as UserIcon,
+  Lock,
 } from 'lucide-react';
-import { COFFEE_SHOP_IMAGES, DEFAULT_COFFEE_SHOP_IMAGE_ID, getCoffeeShopImageUrl } from '../../config/coffeeShopImages';
+import { COFFEE_SHOP_IMAGES, getCoffeeShopImageUrl } from '../../config/coffeeShopImages';
 import { MUSIC_PLAYLIST } from '../../config/musicPlaylist';
+import { useAuth } from '../../contexts/AuthContext';
+import { getFeatureAccess } from '../../utils/featureAccess';
 import {
-  CUSTOM_SCENE_ID,
   CycleSettings,
   getAmbientLightingEnabled,
   getCycleSettings,
@@ -69,11 +72,6 @@ import {
   setWakeLockEnabled,
 } from '../../utils/wakeLockUtils';
 import {
-  clearCustomBackground,
-  getCachedCustomBackground,
-  saveCustomBackground,
-} from '../../db/store';
-import {
   downloadJsonBackup,
   downloadSessionsCsv,
   importBackupJson,
@@ -84,6 +82,8 @@ interface SettingsPanelProps {
   onClose: () => void;
   isDarkMode: boolean;
   setIsDarkMode: (isDarkMode: boolean) => void;
+  onOpenProfile?: () => void;
+  onOpenSignIn?: () => void;
 }
 
 const AMBIENT_ICONS: Record<AmbientTrackId, React.ComponentType<{ className?: string }>> = {
@@ -93,42 +93,29 @@ const AMBIENT_ICONS: Record<AmbientTrackId, React.ComponentType<{ className?: st
   fireplace: Flame,
 };
 
-const compressImageFileToDataUrl = (file: File): Promise<string> =>
-  new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Could not read selected image.'));
-    reader.onload = () => {
-      const result = reader.result;
-      if (typeof result !== 'string') {
-        reject(new Error('Unsupported image data.'));
-        return;
-      }
-      const img = new Image();
-      img.onerror = () => reject(new Error('Invalid image file.'));
-      img.onload = () => {
-        const maxWidth = 1920;
-        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(result);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', 0.85));
-      };
-      img.src = result;
-    };
-    reader.readAsDataURL(file);
-  });
-
-export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose, isDarkMode, setIsDarkMode }) => {
+export const SettingsPanel: React.FC<SettingsPanelProps> = ({
+  isOpen,
+  onClose,
+  isDarkMode,
+  setIsDarkMode,
+  onOpenProfile,
+  onOpenSignIn,
+}) => {
+  const {
+    user,
+    profile,
+    isConfigured: isCloudConfigured,
+    syncState,
+    signInWithGoogle,
+  } = useAuth();
+  const handleSignInClick = () => {
+    if (onOpenSignIn) {
+      onOpenSignIn();
+    } else {
+      void signInWithGoogle();
+    }
+  };
   const [selectedImageId, setSelectedImageId] = useState<string>(getSelectedCoffeeShopImageId);
-  const [customBg, setCustomBg] = useState<{ dataUrl: string; name: string } | null>(
-    getCachedCustomBackground
-  );
   const [selectedSongIndex, setSelectedSongIndexState] = useState<number>(() =>
     getSelectedSongIndex(MUSIC_PLAYLIST.length)
   );
@@ -146,13 +133,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose, i
   const [ambientLighting, setAmbientLightingState] = useState<boolean>(getAmbientLightingEnabled);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const imageInputRef = useRef<HTMLInputElement>(null);
   const backupInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setSelectedImageId(getSelectedCoffeeShopImageId());
-    setCustomBg(getCachedCustomBackground());
     setSelectedSongIndexState(getSelectedSongIndex(MUSIC_PLAYLIST.length));
     setMusicVolumeState(getMusicVolume());
     setDailyGoal(getDailyGoalMinutes());
@@ -235,38 +220,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose, i
     window.dispatchEvent(new CustomEvent('coffeeShopImageChanged'));
   };
 
-  const handleCustomImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setStatusMessage({ type: 'error', text: 'Please select an image file.' });
-      return;
-    }
-
-    try {
-      const dataUrl = await compressImageFileToDataUrl(file);
-      const displayName = file.name.replace(/\.[^.]+$/, '') || 'Custom Scene';
-      await saveCustomBackground(dataUrl, displayName);
-      setCustomBg({ dataUrl, name: displayName });
-      handleImageSelect(CUSTOM_SCENE_ID);
-      setStatusMessage({ type: 'success', text: 'Custom scene uploaded!' });
-    } catch (err) {
-      setStatusMessage({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to upload image.',
-      });
-    }
-  };
-
-  const handleRemoveCustomImage = async () => {
-    await clearCustomBackground();
-    setCustomBg(null);
-    if (selectedImageId === CUSTOM_SCENE_ID) {
-      handleImageSelect(DEFAULT_COFFEE_SHOP_IMAGE_ID);
-    }
-  };
-
   const handleBackupImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -340,6 +293,78 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose, i
               <X className="w-5 h-5" />
             </button>
           </div>
+
+          {/* Account & Cloud Sync */}
+          {isCloudConfigured && (
+            <div className="mb-6 pb-6 border-b border-gray-200 dark:border-gray-700">
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <div className="flex items-center gap-2">
+                  <Cloud className="w-5 h-5 text-emerald-500" />
+                  <h3 className="text-lg font-semibold text-gray-800 dark:text-gray-200">
+                    Account &amp; Sync
+                  </h3>
+                </div>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300">
+                  <Lock className="w-2.5 h-2.5" />
+                  {user ? 'Private' : 'Free Mode'}
+                </span>
+              </div>
+
+              {user ? (
+                <div className="rounded-xl bg-gray-50 dark:bg-gray-800/80 border border-gray-200 dark:border-gray-700 p-3.5 space-y-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {user.photoURL ? (
+                      <img
+                        src={user.photoURL}
+                        alt={profile?.displayName || 'Account'}
+                        referrerPolicy="no-referrer"
+                        className="w-10 h-10 rounded-full object-cover flex-shrink-0"
+                      />
+                    ) : (
+                      <div className="w-10 h-10 rounded-full bg-amber-500 text-white flex items-center justify-center flex-shrink-0">
+                        <UserIcon className="w-5 h-5" />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-gray-900 dark:text-gray-100 truncate">
+                        {profile?.displayName || user.displayName || 'Coffee Focus User'}
+                      </p>
+                      <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                        {user.email}
+                      </p>
+                      <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium mt-0.5 capitalize">
+                        Cloud sync: {syncState}
+                      </p>
+                    </div>
+                  </div>
+                  {onOpenProfile && (
+                    <button
+                      type="button"
+                      onClick={onOpenProfile}
+                      className="w-full py-2 px-3 rounded-lg text-xs font-semibold bg-amber-500 hover:bg-amber-600 text-white transition-colors"
+                    >
+                      Manage Private Profile &amp; Sync
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-800/60 p-3.5 space-y-2.5">
+                  <p className="text-xs text-gray-700 dark:text-gray-300 leading-relaxed">
+                    Sign in with Google to unlock <strong>Focus Analytics</strong>,{' '}
+                    <strong>streaks</strong>, <strong>daily focus goals</strong>, and private cloud
+                    sync across devices.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleSignInClick}
+                    className="w-full py-2 px-3 rounded-lg text-xs font-semibold bg-amber-500 hover:bg-amber-600 text-white transition-colors"
+                  >
+                    Sign in with Google
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Dark Mode Toggle */}
           <div className="mb-6 pb-6 border-b border-gray-200 dark:border-gray-700">
@@ -520,33 +545,63 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose, i
             </div>
           </div>
 
-          {/* Daily Focus Goal */}
+          {/* Daily Focus Goal (Signed-In Feature) */}
           <div className="mb-6 pb-6 border-b border-gray-200 dark:border-gray-700">
-            <div className="flex items-center gap-3 mb-3">
-              <Target className="w-5 h-5 text-blue-500" />
-              <div>
-                <h3 className="text-lg font-semibold text-gray-800 dark:text-gray-200">
-                  Daily Focus Goal
-                </h3>
-                <p className="text-sm text-gray-600 dark:text-gray-400">
-                  {dailyGoal} minutes per day
-                </p>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <div className="flex items-center gap-3">
+                <Target className="w-5 h-5 text-blue-500" />
+                <div>
+                  <h3 className="text-lg font-semibold text-gray-800 dark:text-gray-200">
+                    Daily Focus Goal
+                  </h3>
+                  <p className="text-sm text-gray-600 dark:text-gray-400">
+                    {getFeatureAccess(Boolean(user)).dailyGoals
+                      ? `${dailyGoal} minutes per day`
+                      : 'Track daily targets & streaks'}
+                  </p>
+                </div>
               </div>
+              {!getFeatureAccess(Boolean(user)).dailyGoals && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300">
+                  <Lock className="w-2.5 h-2.5" />
+                  Sign in
+                </span>
+              )}
             </div>
-            <input
-              type="range"
-              min={15}
-              max={480}
-              step={15}
-              value={dailyGoal}
-              onChange={(e) => handleDailyGoalChange(parseInt(e.target.value, 10))}
-              className="w-full accent-blue-500"
-              aria-label="Daily focus goal in minutes"
-            />
-            <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400 mt-1">
-              <span>15m</span>
-              <span>8h</span>
-            </div>
+
+            {getFeatureAccess(Boolean(user)).dailyGoals ? (
+              <>
+                <input
+                  type="range"
+                  min={15}
+                  max={480}
+                  step={15}
+                  value={dailyGoal}
+                  onChange={(e) => handleDailyGoalChange(parseInt(e.target.value, 10))}
+                  className="w-full accent-blue-500"
+                  aria-label="Daily focus goal in minutes"
+                />
+                <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400 mt-1">
+                  <span>15m</span>
+                  <span>8h</span>
+                </div>
+              </>
+            ) : (
+              <div className="rounded-lg bg-gray-50 dark:bg-gray-800/70 border border-dashed border-gray-300 dark:border-gray-700 p-3 flex items-center justify-between gap-3">
+                <p className="text-xs text-gray-600 dark:text-gray-400">
+                  Sign in with Google to set daily focus goals, track streaks, and view analytics.
+                </p>
+                {isCloudConfigured && (
+                  <button
+                    type="button"
+                    onClick={handleSignInClick}
+                    className="px-2.5 py-1.5 rounded-md text-xs font-semibold bg-amber-500 hover:bg-amber-600 text-white flex-shrink-0 transition-colors"
+                  >
+                    Unlock
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Completion Chime */}
@@ -844,95 +899,15 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose, i
             </div>
           </div>
 
-          {/* Coffee Shop Image Selection & Custom Upload */}
+          {/* Coffee Shop Scene Selection */}
           <div className="mb-6 pb-6 border-b border-gray-200 dark:border-gray-700">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-semibold text-gray-800 dark:text-gray-200">
                 Coffee Shop Scene
               </h3>
-              <button
-                type="button"
-                onClick={() => imageInputRef.current?.click()}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-amber-500 hover:bg-amber-600 text-white transition-colors"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>Upload photo</span>
-              </button>
-              <input
-                ref={imageInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleCustomImageUpload}
-                className="hidden"
-                aria-label="Upload custom background photo"
-              />
             </div>
 
             <div className="space-y-3">
-              {/* Custom Uploaded Scene Card */}
-              {customBg && (
-                <div
-                  className={`w-full rounded-lg border-2 transition-all duration-200 overflow-hidden ${
-                    selectedImageId === CUSTOM_SCENE_ID
-                      ? 'border-blue-500 ring-2 ring-blue-200 dark:ring-blue-800'
-                      : 'border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => handleImageSelect(CUSTOM_SCENE_ID)}
-                    className="w-full text-left block"
-                  >
-                    <div className="relative w-full h-32 bg-gray-100 dark:bg-gray-800">
-                      <img
-                        src={customBg.dataUrl}
-                        alt={customBg.name}
-                        className="w-full h-full object-cover"
-                      />
-                      {selectedImageId === CUSTOM_SCENE_ID && (
-                        <div className="absolute top-2 right-2 bg-blue-500 text-white rounded-full p-1">
-                          <svg
-                            className="w-4 h-4"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                          >
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth={2}
-                              d="M5 13l4 4L19 7"
-                            />
-                          </svg>
-                        </div>
-                      )}
-                    </div>
-                  </button>
-                  <div className="p-3 bg-white dark:bg-gray-800 flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleImageSelect(CUSTOM_SCENE_ID)}
-                      className={`font-medium truncate text-left ${
-                        selectedImageId === CUSTOM_SCENE_ID
-                          ? 'text-blue-600 dark:text-blue-400'
-                          : 'text-gray-700 dark:text-gray-300'
-                      }`}
-                    >
-                      Custom: {customBg.name}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleRemoveCustomImage}
-                      className="p-1 rounded text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors flex-shrink-0"
-                      aria-label="Remove custom background"
-                      title="Remove custom photo"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              )}
-
               {COFFEE_SHOP_IMAGES.map((image) => {
                 const isSelected = selectedImageId === image.id;
                 return (
@@ -999,7 +974,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose, i
                   Data &amp; Backup
                 </h3>
                 <p className="text-xs text-gray-500 dark:text-gray-400">
-                  Stored locally in your browser
+                  {user
+                    ? 'Synced privately to your Google account + local copy'
+                    : 'Stored locally in your browser'}
                 </p>
               </div>
             </div>

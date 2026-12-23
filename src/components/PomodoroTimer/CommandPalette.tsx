@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Cloud,
   CloudRain,
   Coffee,
   CornerDownLeft,
@@ -14,6 +15,8 @@ import {
   Image as ImageIcon,
   Keyboard,
   List,
+  LogIn,
+  LogOut,
   Monitor,
   Moon,
   Music,
@@ -29,6 +32,7 @@ import {
   Sun,
   Sunrise,
   Trash2,
+  User as UserIcon,
   VolumeX,
   X,
 } from 'lucide-react';
@@ -108,6 +112,14 @@ const renderCommandIcon = (iconName: PaletteCommand['iconName']) => {
       return <Repeat className={cls} />;
     case 'sunrise':
       return <Sunrise className={cls} />;
+    case 'user':
+      return <UserIcon className={cls} />;
+    case 'cloud':
+      return <Cloud className={cls} />;
+    case 'login':
+      return <LogIn className={cls} />;
+    case 'logout':
+      return <LogOut className={cls} />;
   }
 };
 

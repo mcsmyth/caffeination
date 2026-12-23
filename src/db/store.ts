@@ -7,10 +7,18 @@ export const generateSessionId = (): string =>
   `session-${Date.now()}-${Math.random().toString(36).substring(2, 11)}`;
 
 export const logSession = async (session: FocusSession): Promise<void> => {
-  cache.sessions = [...cache.sessions.filter((s) => s.id !== session.id), session];
-  window.dispatchEvent(new CustomEvent(SESSIONS_UPDATED_EVENT));
+  const stamped: FocusSession = {
+    ...session,
+    updatedAt: session.updatedAt ?? Date.now(),
+  };
+  cache.sessions = [...cache.sessions.filter((s) => s.id !== stamped.id), stamped];
+  window.dispatchEvent(
+    new CustomEvent(SESSIONS_UPDATED_EVENT, {
+      detail: { type: 'log', session: stamped, source: 'local' },
+    })
+  );
   try {
-    await db.sessions.put(session);
+    await db.sessions.put(stamped);
   } catch (err) {
     console.error('Failed to log session', err);
   }
@@ -18,7 +26,11 @@ export const logSession = async (session: FocusSession): Promise<void> => {
 
 export const deleteSession = async (id: string): Promise<void> => {
   cache.sessions = cache.sessions.filter((s) => s.id !== id);
-  window.dispatchEvent(new CustomEvent(SESSIONS_UPDATED_EVENT));
+  window.dispatchEvent(
+    new CustomEvent(SESSIONS_UPDATED_EVENT, {
+      detail: { type: 'delete', id, source: 'local' },
+    })
+  );
   try {
     await db.sessions.delete(id);
   } catch (err) {
@@ -190,12 +202,45 @@ export const clearCustomBackground = async (): Promise<void> => {
   }
 };
 
+const hasTodoChanged = (prev: TodoItem | undefined, next: TodoItem): boolean => {
+  if (!prev) return true;
+  return (
+    prev.text !== next.text ||
+    prev.completed !== next.completed ||
+    prev.completedAt !== next.completedAt ||
+    prev.order !== next.order ||
+    prev.timeEstimateMinutes !== next.timeEstimateMinutes ||
+    prev.minutesAccumulated !== next.minutesAccumulated ||
+    prev.timeSpent !== next.timeSpent ||
+    prev.projectId !== next.projectId
+  );
+};
+
 export const replaceTodos = (todos: TodoItem[]): void => {
+  const prevById = new Map(cache.todos.map((t) => [t.id, t]));
+  const now = Date.now();
+  const stamped = todos.map((t) => {
+    const prev = prevById.get(t.id);
+    if (hasTodoChanged(prev, t)) {
+      return { ...t, updatedAt: now };
+    }
+    return t.updatedAt ? t : { ...t, updatedAt: t.completedAt ?? t.createdAt };
+  });
+
+  cache.todos = stamped;
+  void db.transaction('rw', db.todos, async () => {
+    await db.todos.clear();
+    if (stamped.length > 0) await db.todos.bulkPut(stamped);
+  }).catch((err) => console.error('Failed to persist todos', err));
+};
+
+export const replaceTodosFromRemote = (todos: TodoItem[]): void => {
   cache.todos = todos;
+  window.dispatchEvent(new CustomEvent('todosUpdated', { detail: todos }));
   void db.transaction('rw', db.todos, async () => {
     await db.todos.clear();
     if (todos.length > 0) await db.todos.bulkPut(todos);
-  }).catch((err) => console.error('Failed to persist todos', err));
+  }).catch((err) => console.error('Failed to persist remote todos', err));
 };
 
 export const replaceProjects = (projects: Project[]): void => {
@@ -208,9 +253,49 @@ export const replaceProjects = (projects: Project[]): void => {
 
 export const replaceSessions = (sessions: FocusSession[]): void => {
   cache.sessions = sessions;
-  window.dispatchEvent(new CustomEvent(SESSIONS_UPDATED_EVENT));
+  window.dispatchEvent(
+    new CustomEvent(SESSIONS_UPDATED_EVENT, {
+      detail: { type: 'replace', source: 'local' },
+    })
+  );
   void db.transaction('rw', db.sessions, async () => {
     await db.sessions.clear();
     if (sessions.length > 0) await db.sessions.bulkPut(sessions);
   }).catch((err) => console.error('Failed to persist sessions', err));
+};
+
+export const replaceSessionsFromRemote = (sessions: FocusSession[]): void => {
+  cache.sessions = sessions;
+  window.dispatchEvent(
+    new CustomEvent(SESSIONS_UPDATED_EVENT, {
+      detail: { type: 'replace', source: 'remote' },
+    })
+  );
+  void db.transaction('rw', db.sessions, async () => {
+    await db.sessions.clear();
+    if (sessions.length > 0) await db.sessions.bulkPut(sessions);
+  }).catch((err) => console.error('Failed to persist remote sessions', err));
+};
+
+export const clearLocalUserData = async (): Promise<void> => {
+  cache.todos = [];
+  cache.sessions = [];
+  cache.projects = [];
+  cache.customBackground = null;
+  window.dispatchEvent(new CustomEvent('todosUpdated', { detail: [] }));
+  window.dispatchEvent(
+    new CustomEvent(SESSIONS_UPDATED_EVENT, {
+      detail: { type: 'replace', source: 'remote' },
+    })
+  );
+  try {
+    await db.transaction('rw', db.todos, db.sessions, db.projects, db.assets, async () => {
+      await db.todos.clear();
+      await db.sessions.clear();
+      await db.projects.clear();
+      await db.assets.clear();
+    });
+  } catch (err) {
+    console.error('Failed to clear local user data', err);
+  }
 };

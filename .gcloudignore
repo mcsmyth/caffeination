@@ -1,0 +1,25 @@
+# Exclude dev/source/git files from Cloud Run --no-build source uploads
+# Keep build/, server.js, Procfile, and package.json
+.git/
+.gitignore
+.github/
+.vscode/
+.env
+.env.*
+node_modules/
+src/
+public/
+tests/
+e2e/
+playwright.config.*
+tsconfig.json
+tailwind.config.js
+postcss.config.js
+*.md
+*.log
+build/static/js/*.map
+build/static/css/*.map
+firebase-blueprint.json
+firestore.rules
+.firebaserc
+firebase-applet-config.json

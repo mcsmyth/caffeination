@@ -3,6 +3,7 @@ export type CommandCategory =
   | 'Tasks'
   | 'Audio & Ambience'
   | 'Appearance'
+  | 'Account'
   | 'Navigation & Data';
 
 export interface PaletteCommand {
@@ -42,7 +43,11 @@ export interface PaletteCommand {
     | 'x'
     | 'monitor'
     | 'repeat'
-    | 'sunrise';
+    | 'sunrise'
+    | 'user'
+    | 'cloud'
+    | 'login'
+    | 'logout';
   onSelect: () => void;
 }
 

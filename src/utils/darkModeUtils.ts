@@ -28,6 +28,9 @@ export const getInitialDarkMode = (): boolean => {
 export const saveDarkModePreference = (isDarkMode: boolean): void => {
   try {
     localStorage.setItem(DARK_MODE_STORAGE_KEY, isDarkMode.toString());
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('localPreferenceChanged', { detail: { key: DARK_MODE_STORAGE_KEY } }));
+    }
   } catch (error) {
     console.error('Error saving dark mode preference:', error);
   }
