@@ -74,10 +74,10 @@ import {
 import { copyStandupToClipboard } from '../../utils/standupUtils';
 import {
   isDocumentPiPSupported,
-  MiniTimerPiPController,
-  openMiniTimerPiP,
+  openDocumentPiPWindow,
   updateLiveFavicon,
 } from '../../utils/pipAndFaviconUtils';
+import { MiniTimerPiP } from './MiniTimerPiP';
 import {
   enterPageView,
   flushActivePageTime,
@@ -253,8 +253,9 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [activeTaskNote, setActiveTaskNote] = useState<string>('');
-  const pipControllerRef = useRef<MiniTimerPiPController | null>(null);
-  const [isPiPOpen, setIsPiPOpen] = useState<boolean>(false);
+  const [pipWindow, setPipWindow] = useState<Window | null>(null);
+  const pipWindowRef = useRef<Window | null>(null);
+  const isPiPOpen = Boolean(pipWindow && !pipWindow.closed);
   const pipSupported = isDocumentPiPSupported();
 
   const showToast = useCallback((msg: string) => {
@@ -916,38 +917,26 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     showToast(res.copied ? 'Daily standup copied (Markdown)' : 'Could not copy standup');
   }, [showToast]);
 
-  // Keep latest toggle/reset handlers in refs for Document PiP window button callbacks
-  const pipActionsRef = useRef<{ toggle: () => void; reset: () => void }>({
-    toggle: () => {},
-    reset: () => {},
-  });
-  pipActionsRef.current = {
-    toggle: () => {
-      if (timer.isRunning) timer.pause();
-      else timer.start();
-    },
-    reset: handleReset,
-  };
-
   const handleTogglePiP = useCallback(async () => {
-    if (pipControllerRef.current?.isOpen()) {
-      pipControllerRef.current.close();
-      pipControllerRef.current = null;
-      setIsPiPOpen(false);
+    const existing = pipWindowRef.current;
+    if (existing && !existing.closed) {
+      existing.close();
+      pipWindowRef.current = null;
+      setPipWindow(null);
       return;
     }
-    const controller = await openMiniTimerPiP({
-      onToggleRun: () => pipActionsRef.current.toggle(),
-      onReset: () => pipActionsRef.current.reset(),
-      onClose: () => {
-        pipControllerRef.current = null;
-        setIsPiPOpen(false);
-      },
-    });
-    if (controller) {
-      pipControllerRef.current = controller;
-      setIsPiPOpen(true);
+
+    const win = await openDocumentPiPWindow({ width: 360, height: 214 });
+    if (win) {
+      pipWindowRef.current = win;
+      setPipWindow(win);
       trackFeatureUsage('pip_open');
+      win.addEventListener('pagehide', () => {
+        if (pipWindowRef.current === win) {
+          pipWindowRef.current = null;
+          setPipWindow(null);
+        }
+      });
     } else {
       showToast('Floating mini-timer unavailable in this browser');
     }
@@ -956,7 +945,10 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
   // Close PiP window cleanly on unmount
   useEffect(() => {
     return () => {
-      pipControllerRef.current?.close();
+      if (pipWindowRef.current && !pipWindowRef.current.closed) {
+        pipWindowRef.current.close();
+      }
+      pipWindowRef.current = null;
     };
   }, []);
 
@@ -1204,31 +1196,6 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       progressPercent: sessionProgressPercent,
     });
   }, [isSessionActive, isPausedMidSession, timer.isComplete, sessionKind, sessionProgressPercent]);
-
-  // Keep floating Document Picture-in-Picture mini-timer synced live every tick
-  useEffect(() => {
-    if (!isPiPOpen || !pipControllerRef.current?.isOpen()) return;
-    pipControllerRef.current.update({
-      timeText: formatTime(timer.timeRemaining),
-      endsAtText: endsAtLabel ?? '',
-      taskText: sessionKind === 'focus' && activeTask ? activeTask.text : '',
-      drinkName: effectiveDrink.name,
-      sessionKind,
-      isRunning: timer.isRunning,
-      isComplete: timer.isComplete,
-      progressPercent: sessionProgressPercent,
-    });
-  }, [
-    isPiPOpen,
-    timer.timeRemaining,
-    timer.isRunning,
-    timer.isComplete,
-    endsAtLabel,
-    sessionKind,
-    activeTask,
-    effectiveDrink.name,
-    sessionProgressPercent,
-  ]);
 
   // Build live Spotlight command catalog across all Caffeination features
   const paletteCommands = useMemo<PaletteCommand[]>(() => {
@@ -1892,7 +1859,40 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     syncNow,
   ]);
 
-  // Show analytics view if requested and signed in (keep Spotlight CommandPalette accessible here too)
+  const pipPortal = (
+    <MiniTimerPiP
+      pipWindow={pipWindow}
+      timeText={formatTime(timer.timeRemaining)}
+      endsAtText={endsAtLabel}
+      activeTaskText={
+        sessionKind === 'focus' && featureAccess.todoList && activeTask ? activeTask.text : null
+      }
+      drinkId={effectiveDrink.id}
+      sessionKind={sessionKind}
+      isRunning={timer.isRunning}
+      isPaused={isPausedMidSession}
+      isComplete={timer.isComplete}
+      progressPercent={sessionProgressPercent}
+      completedFocusInCycle={completedFocusInCycle}
+      sessionsPerCycle={cycleSettings.sessionsPerCycle}
+      onToggleRun={() => {
+        if (timer.isRunning) timer.pause();
+        else timer.start();
+      }}
+      onReset={handleReset}
+      onExtendFiveMinutes={handleExtendSession}
+      onCompleteActiveTask={activeTask ? handleCompleteActiveTask : undefined}
+      onStartNextSession={() => {
+        if (sessionKind === 'focus') {
+          handleStartBreak(summary?.suggestedBreakSeconds ?? DEFAULT_PRESETS.SHORT_BREAK);
+        } else {
+          handleStartFocus();
+        }
+      }}
+    />
+  );
+
+  // Show analytics view if requested and signed in (keep Spotlight CommandPalette & PiP accessible here too)
   if (showAnalytics && featureAccess.analytics) {
     return (
       <>
@@ -1907,6 +1907,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           onQuickAddTask={handleQuickAddTask}
           onStartDuration={handleStartDuration}
         />
+        {pipPortal}
       </>
     );
   }
@@ -2336,7 +2337,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           role="toolbar"
           aria-label="Workspace tools"
         >
-          {isSessionActive && pipSupported && (
+          {(isSessionActive || isPiPOpen) && pipSupported && (
             <button
               type="button"
               onClick={() => void handleTogglePiP()}
@@ -2606,6 +2607,9 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           </div>
         </>
       )}
+
+      {/* Branded Document Picture-in-Picture Floating Mini-Timer */}
+      {pipPortal}
     </>
   );
 };

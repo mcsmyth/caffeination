@@ -72,162 +72,129 @@ export const updateLiveFavicon = (state: LiveFaviconState): void => {
   link.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
 };
 
-// ==================== Document Picture-in-Picture Mini-Timer ====================
+// ==================== Document Picture-in-Picture Window ====================
 
 interface DocumentPictureInPictureApi {
   requestWindow: (options?: { width?: number; height?: number }) => Promise<Window>;
   window?: Window | null;
 }
 
-export interface MiniTimerPiPState {
-  timeText: string;
-  endsAtText: string;
-  taskText: string;
-  drinkName: string;
-  sessionKind: SessionKind;
-  isRunning: boolean;
-  isComplete: boolean;
-  progressPercent: number;
-}
-
-export interface MiniTimerPiPController {
-  update: (state: MiniTimerPiPState) => void;
-  close: () => void;
-  isOpen: () => boolean;
-}
-
 export const isDocumentPiPSupported = (): boolean => {
   if (typeof window === 'undefined') return false;
-  return Boolean((window as unknown as { documentPictureInPicture?: DocumentPictureInPictureApi }).documentPictureInPicture?.requestWindow);
+  return Boolean(
+    (window as unknown as { documentPictureInPicture?: DocumentPictureInPictureApi })
+      .documentPictureInPicture?.requestWindow
+  );
 };
 
 /**
- * Opens a compact, Apple HIG frosted floating mini-timer window using the browser
- * Document Picture-in-Picture API so it stays visible over VS Code, Terminal, or Figma.
+ * Copies active app stylesheets (Tailwind utilities, .hig-glass, animations) into
+ * the Document Picture-in-Picture window so React Portal components render identically
+ * to the main Caffeination workspace.
  */
-export const openMiniTimerPiP = async (handlers: {
-  onToggleRun: () => void;
-  onReset: () => void;
-  onClose?: () => void;
-}): Promise<MiniTimerPiPController | null> => {
+export const copyStylesToDocument = (sourceDoc: Document, targetDoc: Document): void => {
+  Array.from(sourceDoc.styleSheets).forEach((sheet) => {
+    try {
+      const cssRules = Array.from(sheet.cssRules)
+        .map((rule) => rule.cssText)
+        .join('\n');
+      if (cssRules) {
+        const style = targetDoc.createElement('style');
+        style.textContent = cssRules;
+        targetDoc.head.appendChild(style);
+      }
+    } catch {
+      if (sheet.href) {
+        const link = targetDoc.createElement('link');
+        link.rel = 'stylesheet';
+        link.type = sheet.type || 'text/css';
+        link.href = sheet.href;
+        targetDoc.head.appendChild(link);
+      }
+    }
+  });
+
+  // PiP-specific layout & responsive rules so resizing the floating window adapts gracefully
+  const pipStyle = targetDoc.createElement('style');
+  pipStyle.textContent = `
+    html, body, #pip-root {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: #14110f;
+      color: #ffffff;
+      user-select: none;
+    }
+    @media (max-height: 170px) {
+      .pip-task-row { display: none !important; }
+    }
+    @media (max-height: 132px) {
+      .pip-header-row { display: none !important; }
+      .pip-drink-subtitle { display: none !important; }
+    }
+    @media (max-width: 300px) {
+      .pip-extend-btn { display: none !important; }
+    }
+  `;
+  targetDoc.head.appendChild(pipStyle);
+};
+
+/**
+ * Resolves a potentially relative asset URL (such as /images/coffee-shop-1.jpg) into an
+ * absolute URL so it always loads inside an about:blank Document Picture-in-Picture window.
+ */
+export const toAbsoluteAssetUrl = (assetPath: string): string => {
+  if (!assetPath) return '';
+  if (/^(https?:|data:|blob:)/i.test(assetPath)) return assetPath;
+  if (typeof window === 'undefined' || !window.location?.origin) return assetPath;
+  try {
+    return new URL(assetPath, window.location.origin).href;
+  } catch {
+    return assetPath;
+  }
+};
+
+/**
+ * Opens a Caffeination-styled Document Picture-in-Picture window ready for a React Portal.
+ */
+export const openDocumentPiPWindow = async (options?: {
+  width?: number;
+  height?: number;
+}): Promise<Window | null> => {
   if (!isDocumentPiPSupported()) return null;
   const api = (window as unknown as { documentPictureInPicture: DocumentPictureInPictureApi })
     .documentPictureInPicture;
 
   let pipWin: Window;
   try {
-    pipWin = await api.requestWindow({ width: 320, height: 156 });
+    pipWin = await api.requestWindow({
+      width: options?.width ?? 360,
+      height: options?.height ?? 214,
+    });
   } catch {
     return null;
   }
 
-  const doc = pipWin.document;
-  doc.title = 'Caffeination — Mini Timer';
-  doc.head.innerHTML = `<style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif;
-      background: #161310;
-      color: #ffffff;
-      height: 100vh;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      padding: 14px 16px;
-      user-select: none;
-      -webkit-font-smoothing: antialiased;
-    }
-    .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .badge {
-      font-size: 11px; font-weight: 600; color: rgba(255,255,255,0.75);
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 195px;
-    }
-    .ends { font-size: 11px; color: rgba(251,191,36,0.9); font-variant-numeric: tabular-nums; white-space: nowrap; }
-    .mid { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    .time {
-      font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 40px; font-weight: 600; letter-spacing: -0.03em; font-variant-numeric: tabular-nums;
-      line-height: 1;
-    }
-    .actions { display: flex; gap: 8px; }
-    button {
-      border: 1px solid rgba(255,255,255,0.16);
-      background: rgba(255,255,255,0.1);
-      color: #fff;
-      width: 38px; height: 38px; border-radius: 999px;
-      cursor: pointer; font-size: 14px; font-weight: 600;
-      display: inline-flex; align-items: center; justify-content: center;
-      transition: background 150ms ease, transform 120ms ease;
-    }
-    button:hover { background: rgba(255,255,255,0.2); }
-    button:active { transform: scale(0.95); }
-    button.primary { background: #ffffff; color: #111827; border-color: transparent; }
-    button.primary:hover { background: #fef3c7; }
-    .bar { width: 100%; height: 4px; border-radius: 999px; background: rgba(255,255,255,0.14); overflow: hidden; }
-    .fill { height: 100%; width: 0%; background: #f59e0b; border-radius: 999px; transition: width 400ms ease; }
-  </style>`;
+  const targetDoc = pipWin.document;
+  targetDoc.title = 'Caffeination';
 
-  doc.body.innerHTML = `
-    <div class="top">
-      <div class="badge" id="pip-label">Focus</div>
-      <div class="ends" id="pip-ends"></div>
-    </div>
-    <div class="mid">
-      <div class="time" id="pip-time">25:00</div>
-      <div class="actions">
-        <button id="pip-toggle" class="primary" title="Play / Pause" aria-label="Play or pause">▶</button>
-        <button id="pip-reset" title="Reset" aria-label="Reset timer">↺</button>
-      </div>
-    </div>
-    <div class="bar"><div class="fill" id="pip-fill"></div></div>
-  `;
+  const colorScheme = targetDoc.createElement('meta');
+  colorScheme.name = 'color-scheme';
+  colorScheme.content = 'dark';
+  targetDoc.head.appendChild(colorScheme);
 
-  const labelEl = doc.getElementById('pip-label');
-  const endsEl = doc.getElementById('pip-ends');
-  const timeEl = doc.getElementById('pip-time');
-  const toggleBtn = doc.getElementById('pip-toggle');
-  const resetBtn = doc.getElementById('pip-reset');
-  const fillEl = doc.getElementById('pip-fill');
+  copyStylesToDocument(document, targetDoc);
 
-  toggleBtn?.addEventListener('click', () => handlers.onToggleRun());
-  resetBtn?.addEventListener('click', () => handlers.onReset());
-  pipWin.addEventListener('pagehide', () => {
-    handlers.onClose?.();
-  });
+  // Sync dark mode class if present on root document
+  if (document.documentElement.classList.contains('dark')) {
+    targetDoc.documentElement.classList.add('dark');
+  }
 
-  return {
-    update: (state: MiniTimerPiPState) => {
-      if (pipWin.closed) return;
-      if (timeEl) timeEl.textContent = state.timeText;
-      if (labelEl) {
-        labelEl.textContent = state.taskText
-          ? state.taskText
-          : state.sessionKind === 'break'
-            ? 'Break'
-            : `Brewing ${state.drinkName}`;
-      }
-      if (endsEl) {
-        endsEl.textContent = state.isComplete
-          ? 'Done'
-          : state.isRunning && state.endsAtText
-            ? `Ends ${state.endsAtText}`
-            : 'Paused';
-      }
-      if (toggleBtn) {
-        toggleBtn.textContent = state.isRunning ? '❚❚' : '▶';
-      }
-      if (fillEl) {
-        fillEl.style.width = `${Math.max(0, Math.min(100, state.progressPercent))}%`;
-        fillEl.style.background = state.isComplete
-          ? '#34d399'
-          : state.sessionKind === 'break'
-            ? '#60a5fa'
-            : '#f59e0b';
-      }
-    },
-    close: () => {
-      if (!pipWin.closed) pipWin.close();
-    },
-    isOpen: () => !pipWin.closed,
-  };
+  const root = targetDoc.createElement('div');
+  root.id = 'pip-root';
+  targetDoc.body.appendChild(root);
+
+  return pipWin;
 };

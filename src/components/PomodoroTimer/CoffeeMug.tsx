@@ -10,7 +10,7 @@ interface CoffeeMugProps {
   children?: React.ReactNode;
 }
 
-const getTimeOfDayTint = (hour: number): string => {
+export const getTimeOfDayTint = (hour: number): string => {
   if (hour >= 6 && hour < 12) {
     // Soft golden morning sunlight
     return 'radial-gradient(circle at top right, rgba(251, 191, 36, 0.22), rgba(0, 0, 0, 0.22))';
