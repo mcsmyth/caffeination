@@ -757,12 +757,56 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           </div>
         </div>
 
+        {/* Cohort & Sign-In Conversion Summary Strip */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="bg-gray-50 dark:bg-gray-800/70 rounded-xl p-3.5 border border-gray-200/80 dark:border-gray-700/80 flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold text-gray-800 dark:text-gray-200">
+                Visitor Retention Cohort
+              </p>
+              <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
+                First seen {formatDateDisplay(launchMetrics.cohort.firstVisitDateKey)}
+              </p>
+            </div>
+            <span
+              className={`px-2.5 py-1 rounded-full text-xs font-semibold tabular-nums ${
+                launchMetrics.cohort.isReturning
+                  ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300'
+              }`}
+            >
+              {launchMetrics.cohort.isReturning
+                ? `Returning · Day ${launchMetrics.cohort.daysSinceFirstVisit}`
+                : 'New · Day 0'}
+            </span>
+          </div>
+
+          <div className="bg-gray-50 dark:bg-gray-800/70 rounded-xl p-3.5 border border-gray-200/80 dark:border-gray-700/80 flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold text-gray-800 dark:text-gray-200">
+                Sign-In Funnel (14d)
+              </p>
+              <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5 tabular-nums">
+                {launchMetrics.signInFunnel.prompts} prompt
+                {launchMetrics.signInFunnel.prompts === 1 ? '' : 's'} →{' '}
+                {launchMetrics.signInFunnel.completions} sign-in
+                {launchMetrics.signInFunnel.completions === 1 ? '' : 's'}
+              </p>
+            </div>
+            <span className="px-2.5 py-1 rounded-full text-xs font-semibold tabular-nums bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300">
+              {launchMetrics.signInFunnel.conversionRatePct !== null
+                ? `${launchMetrics.signInFunnel.conversionRatePct}% conv.`
+                : '—'}
+            </span>
+          </div>
+        </div>
+
         {/* All-Visitors Aggregate Telemetry Note (Cloud Run -> Cloud Logging) */}
-        <div className="rounded-xl bg-gray-900 text-gray-100 p-4 border border-gray-700/80">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div className="rounded-xl bg-gray-900 text-gray-100 p-4 border border-gray-700/80 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
               <Terminal className="w-4 h-4" />
-              All-Visitors Soft-Launch Stream (Guests + Signed-In)
+              All-Visitors Soft-Launch Streams (Cloud Logging)
             </div>
             <button
               type="button"
@@ -773,13 +817,14 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               {queryCopied ? 'Copied Query' : 'Copy Log Filter'}
             </button>
           </div>
-          <p className="text-xs text-gray-300 leading-relaxed mb-2">
-            Every visitor (anonymous guests &amp; signed-in users) sends zero-PII visit, view-time,
-            and feature beacons to <code className="text-amber-200">POST /api/metrics</code> on Cloud
-            Run. Filter all soft-launch traffic in Google Cloud Logs Explorer:
+          <p className="text-xs text-gray-300 leading-relaxed">
+            Visits (with <code className="text-amber-200">isReturning</code> &amp;{' '}
+            <code className="text-amber-200">daysSinceFirstVisit</code>), view durations, sign-in
+            conversion (<code className="text-amber-200">source</code>), feedback, and iOS waitlist
+            signups stream to Cloud Logging:
           </p>
           <pre className="text-xs font-mono bg-black/50 text-emerald-300 px-3 py-2 rounded-lg overflow-x-auto">
-            {CLOUD_LOGGING_QUERY}
+            {`${CLOUD_LOGGING_QUERY}\njsonPayload.logType=("caffeination_feedback" OR "caffeination_ios_waitlist")`}
           </pre>
         </div>
       </div>

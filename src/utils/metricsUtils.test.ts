@@ -3,6 +3,7 @@ import {
   flushActivePageTime,
   getAggregatedLaunchMetrics,
   getUsageMetricsDays,
+  getVisitorCohortInfo,
   handlePageVisibilityChange,
   isMetricsEnabled,
   mergeUsageMetricsDaily,
@@ -10,6 +11,7 @@ import {
   resetPageTrackerForTest,
   sanitizeUsageMetricsDaily,
   setMetricsEnabled,
+  submitSoftLaunchFeedback,
   trackFeatureUsage,
 } from './metricsUtils';
 
@@ -157,5 +159,64 @@ describe('metricsUtils', () => {
     const days = getUsageMetricsDays(14, now);
     expect(days).toHaveLength(14);
     expect(days[13].dateKey).toBe('2026-12-22');
+  });
+
+  test('getVisitorCohortInfo identifies new vs returning visitors across calendar days', () => {
+    const day0 = new Date(2026, 11, 20, 10, 0, 0).getTime();
+    const day3 = new Date(2026, 11, 23, 10, 0, 0).getTime();
+
+    const first = getVisitorCohortInfo(day0);
+    expect(first.firstVisitDateKey).toBe('2026-12-20');
+    expect(first.isReturning).toBe(false);
+    expect(first.daysSinceFirstVisit).toBe(0);
+
+    const returning = getVisitorCohortInfo(day3);
+    expect(returning.firstVisitDateKey).toBe('2026-12-20');
+    expect(returning.isReturning).toBe(true);
+    expect(returning.daysSinceFirstVisit).toBe(3);
+  });
+
+  test('computes sign-in conversion funnel from sign_in_prompt and sign_in_complete events', () => {
+    const t0 = new Date(2026, 11, 22, 11, 0, 0).getTime();
+    trackFeatureUsage('sign_in_prompt', 1, t0, 'custom_time');
+    trackFeatureUsage('sign_in_prompt', 1, t0 + 1000, 'todo_list');
+    trackFeatureUsage('sign_in_complete', 1, t0 + 2000, 'todo_list');
+
+    const summary = getAggregatedLaunchMetrics(14, t0 + 2000);
+    expect(summary.signInFunnel).toEqual({
+      prompts: 2,
+      completions: 1,
+      conversionRatePct: 50,
+    });
+  });
+
+  test('submitSoftLaunchFeedback validates inputs and tracks waitlist_signup and feedback_submit', async () => {
+    const badWaitlist = await submitSoftLaunchFeedback({ kind: 'ios_waitlist', email: 'not-an-email' });
+    expect(badWaitlist.ok).toBe(false);
+
+    const emptyFeedback = await submitSoftLaunchFeedback({ kind: 'feedback', message: '   ' });
+    expect(emptyFeedback.ok).toBe(false);
+
+    const okWaitlist = await submitSoftLaunchFeedback({
+      kind: 'ios_waitlist',
+      email: 'builder@example.com',
+      message: 'Dynamic Island timer!',
+    });
+    expect(okWaitlist.ok).toBe(true);
+
+    const okFeedback = await submitSoftLaunchFeedback({
+      kind: 'feedback',
+      rating: 5,
+      message: 'Love the kissaten PiP!',
+    });
+    expect(okFeedback.ok).toBe(true);
+
+    const summary = getAggregatedLaunchMetrics(7);
+    expect(summary.featureBreakdown).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ feature: 'waitlist_signup', count: 1 }),
+        expect.objectContaining({ feature: 'feedback_submit', count: 1 }),
+      ])
+    );
   });
 });

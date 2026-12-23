@@ -24,6 +24,8 @@ import {
   Lock,
   Check,
   ChevronRight,
+  MessageSquareHeart,
+  Smartphone,
 } from 'lucide-react';
 import { COFFEE_SHOP_IMAGES, getCoffeeShopImageUrl } from '../../config/coffeeShopImages';
 import { MUSIC_PLAYLIST } from '../../config/musicPlaylist';
@@ -78,6 +80,7 @@ import {
   importBackupJson,
 } from '../../utils/dataPortabilityUtils';
 import { isMetricsEnabled, setMetricsEnabled } from '../../utils/metricsUtils';
+import { FeedbackModalTab } from './FeedbackWaitlistModal';
 
 interface SettingsPanelProps {
   isOpen: boolean;
@@ -86,6 +89,7 @@ interface SettingsPanelProps {
   setIsDarkMode: (isDarkMode: boolean) => void;
   onOpenProfile?: () => void;
   onOpenSignIn?: () => void;
+  onOpenFeedback?: (tab: FeedbackModalTab) => void;
 }
 
 type SettingsTab = 'timer' | 'audio' | 'account';
@@ -131,6 +135,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   setIsDarkMode,
   onOpenProfile,
   onOpenSignIn,
+  onOpenFeedback,
 }) => {
   const {
     user,
@@ -988,6 +993,40 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     : 'Stored locally on this device.'}
                 </p>
               </section>
+
+              {/* Feedback & iOS App Waitlist */}
+              {onOpenFeedback && (
+                <section>
+                  <h3 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400 px-3 mb-2">
+                    Feedback &amp; iOS App
+                  </h3>
+                  <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-black/5 dark:border-white/10 divide-y divide-gray-200/80 dark:divide-white/10 overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => onOpenFeedback('feedback')}
+                      className="w-full flex items-center justify-between px-4 py-3 min-h-[52px] text-left hover:bg-gray-50 dark:hover:bg-white/5 transition-colors"
+                    >
+                      <span className="flex items-center gap-3 text-[15px] font-medium text-gray-900 dark:text-white">
+                        <MessageSquareHeart className="w-4 h-4 text-amber-500" />
+                        Send Feedback or Report Bug
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-gray-400" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onOpenFeedback('waitlist')}
+                      className="w-full flex items-center justify-between px-4 py-3 min-h-[52px] text-left hover:bg-gray-50 dark:hover:bg-white/5 transition-colors"
+                    >
+                      <span className="flex items-center gap-3 text-[15px] font-medium text-gray-900 dark:text-white">
+                        <Smartphone className="w-4 h-4 text-blue-500" />
+                        Join iOS App Waitlist ($1.99)
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-gray-400" />
+                    </button>
+                  </div>
+                </section>
+              )}
 
               {/* Privacy & Soft-Launch Usage Metrics */}
               <section>

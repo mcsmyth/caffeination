@@ -32,7 +32,20 @@ export type MetricFeatureKey =
   | 'music_toggle'
   | 'scene_change'
   | 'sign_in_prompt'
-  | 'analytics_view';
+  | 'sign_in_complete'
+  | 'analytics_view'
+  | 'feedback_submit'
+  | 'waitlist_signup';
+
+export type SignInTriggerSource =
+  | 'header_button'
+  | 'custom_time'
+  | 'todo_list'
+  | 'drink_unlock'
+  | 'settings'
+  | 'session_summary'
+  | 'command_palette'
+  | 'other';
 
 export const ALLOWED_METRIC_PAGES: readonly MetricPageKey[] = [
   'timer_idle',
@@ -65,7 +78,10 @@ export const ALLOWED_METRIC_FEATURES: readonly MetricFeatureKey[] = [
   'music_toggle',
   'scene_change',
   'sign_in_prompt',
+  'sign_in_complete',
   'analytics_view',
+  'feedback_submit',
+  'waitlist_signup',
 ];
 
 export const METRIC_PAGE_LABELS: Record<MetricPageKey, string> = {
@@ -99,7 +115,10 @@ export const METRIC_FEATURE_LABELS: Record<MetricFeatureKey, string> = {
   music_toggle: 'Lofi Music Toggled',
   scene_change: 'Café Scene Changed',
   sign_in_prompt: 'Sign-In Modal Opened',
+  sign_in_complete: 'Google Sign-In Completed',
   analytics_view: 'Analytics Viewed',
+  feedback_submit: 'Feedback Submitted',
+  waitlist_signup: 'iOS Waitlist Joined',
 };
 
 export interface UsageMetricsDaily {
@@ -111,12 +130,24 @@ export interface UsageMetricsDaily {
   updatedAt: number;
 }
 
+export interface VisitorCohortInfo {
+  firstVisitDateKey: string;
+  isReturning: boolean;
+  daysSinceFirstVisit: number;
+}
+
 export interface AggregatedLaunchMetrics {
   daysTracked: number;
   totalVisits: number;
   todayVisits: number;
   totalActiveSeconds: number;
   avgVisitSeconds: number;
+  cohort: VisitorCohortInfo;
+  signInFunnel: {
+    prompts: number;
+    completions: number;
+    conversionRatePct: number | null;
+  };
   pageBreakdown: Array<{ page: MetricPageKey; label: string; seconds: number; pct: number }>;
   featureBreakdown: Array<{ feature: MetricFeatureKey; label: string; count: number; pct: number }>;
   dailyTrend: Array<{ dateKey: string; visits: number; activeSeconds: number }>;
@@ -125,7 +156,9 @@ export interface AggregatedLaunchMetrics {
 const METRICS_STORAGE_KEY = 'pomodoro_soft_launch_metrics_v1';
 const METRICS_OPT_OUT_KEY = 'pomodoro_metrics_opt_out';
 const ANON_VISITOR_KEY = 'pomodoro_anon_visitor_id';
+const FIRST_VISIT_DATE_KEY = 'pomodoro_first_visit_date_v1';
 const VISIT_SESSION_KEY = 'pomodoro_visit_session_v1';
+const LOCAL_FEEDBACK_KEY = 'pomodoro_feedback_submissions_v1';
 const VISIT_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes defines a new visit
 const MAX_STORED_DAYS = 60;
 export const METRICS_UPDATED_EVENT = 'usageMetricsUpdated';
@@ -140,10 +173,13 @@ interface BeaconEvent {
   viewport: 'mobile' | 'tablet' | 'desktop';
   ts: number;
   referrerHost?: string;
+  isReturning?: boolean;
+  daysSinceFirstVisit?: number;
   page?: MetricPageKey;
   durationSeconds?: number;
   feature?: MetricFeatureKey;
   count?: number;
+  source?: SignInTriggerSource;
 }
 
 // ==================== Consent & Anonymous Identity ====================
@@ -411,6 +447,32 @@ const enqueueBeacon = (event: Omit<BeaconEvent, 'visitorId' | 'sessionId' | 'aut
   }
 };
 
+export const getVisitorCohortInfo = (nowMs: number = Date.now()): VisitorCohortInfo => {
+  const todayKey = toLocalDateKey(nowMs);
+  let firstVisitDateKey = todayKey;
+  try {
+    const stored = localStorage.getItem(FIRST_VISIT_DATE_KEY);
+    if (stored && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(stored)) {
+      firstVisitDateKey = stored;
+    } else {
+      localStorage.setItem(FIRST_VISIT_DATE_KEY, todayKey);
+    }
+  } catch {}
+
+  const firstMs = new Date(`${firstVisitDateKey}T00:00:00`).getTime();
+  const todayMs = new Date(`${todayKey}T00:00:00`).getTime();
+  const daysSinceFirstVisit =
+    Number.isFinite(firstMs) && Number.isFinite(todayMs)
+      ? Math.max(0, Math.min(3650, Math.round((todayMs - firstMs) / 86_400_000)))
+      : 0;
+
+  return {
+    firstVisitDateKey,
+    isReturning: daysSinceFirstVisit > 0,
+    daysSinceFirstVisit,
+  };
+};
+
 // ==================== Public Tracking API ====================
 
 /**
@@ -421,11 +483,21 @@ export const recordSiteVisit = (nowMs: number = Date.now()): boolean => {
   const { isNewVisit } = getOrCreateVisitSession(nowMs);
   if (!isNewVisit) return false;
 
+  const cohort = getVisitorCohortInfo(nowMs);
+
   mutateTodayMetrics(nowMs, (day) => {
     day.visits = (day.visits ?? 0) + 1;
   });
 
-  enqueueBeacon({ type: 'visit', referrerHost: getSafeReferrerHost() }, nowMs);
+  enqueueBeacon(
+    {
+      type: 'visit',
+      referrerHost: getSafeReferrerHost(),
+      isReturning: cohort.isReturning,
+      daysSinceFirstVisit: cohort.daysSinceFirstVisit,
+    },
+    nowMs
+  );
   flushMetricsBeacons(false);
   return true;
 };
@@ -436,7 +508,8 @@ export const recordSiteVisit = (nowMs: number = Date.now()): boolean => {
 export const trackFeatureUsage = (
   feature: MetricFeatureKey,
   count: number = 1,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  source?: SignInTriggerSource
 ): void => {
   if (!isMetricsEnabled()) return;
   if (!ALLOWED_METRIC_FEATURES.includes(feature)) return;
@@ -446,7 +519,98 @@ export const trackFeatureUsage = (
     day.featureCounts[feature] = (day.featureCounts[feature] ?? 0) + safeCount;
   });
 
-  enqueueBeacon({ type: 'feature', feature, count: safeCount }, nowMs);
+  enqueueBeacon(
+    source ? { type: 'feature', feature, count: safeCount, source } : { type: 'feature', feature, count: safeCount },
+    nowMs
+  );
+};
+
+export interface FeedbackSubmissionPayload {
+  kind: 'feedback' | 'bug' | 'ios_waitlist';
+  message?: string;
+  email?: string;
+  rating?: number;
+}
+
+export interface FeedbackSubmissionResult {
+  ok: boolean;
+  delivered: 'cloud' | 'local_fallback';
+  error?: string;
+}
+
+/**
+ * Sends soft-launch user feedback or iOS App waitlist signup to POST /api/feedback
+ * (indexed in Google Cloud Logging). Falls back to localStorage on static hosts/offline.
+ */
+export const submitSoftLaunchFeedback = async (
+  payload: FeedbackSubmissionPayload
+): Promise<FeedbackSubmissionResult> => {
+  const email = payload.email?.trim().slice(0, 254) || undefined;
+  const message = payload.message?.trim().slice(0, 1000) || undefined;
+  const rating =
+    typeof payload.rating === 'number' && Number.isFinite(payload.rating)
+      ? Math.max(1, Math.min(5, Math.round(payload.rating)))
+      : undefined;
+
+  if (payload.kind === 'ios_waitlist') {
+    if (!email || !/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(email)) {
+      return { ok: false, delivered: 'local_fallback', error: 'Please enter a valid email address.' };
+    }
+  } else {
+    if (!message && rating === undefined) {
+      return { ok: false, delivered: 'local_fallback', error: 'Please add a rating or short note.' };
+    }
+    if (email && !/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(email)) {
+      return { ok: false, delivered: 'local_fallback', error: 'Please enter a valid email address.' };
+    }
+  }
+
+  const featureKey: MetricFeatureKey =
+    payload.kind === 'ios_waitlist' ? 'waitlist_signup' : 'feedback_submit';
+
+  const recordLocally = () => {
+    try {
+      const existing = JSON.parse(localStorage.getItem(LOCAL_FEEDBACK_KEY) || '[]');
+      const next = Array.isArray(existing) ? existing.slice(-19) : [];
+      next.push({ kind: payload.kind, rating, hasMessage: Boolean(message), ts: Date.now() });
+      localStorage.setItem(LOCAL_FEEDBACK_KEY, JSON.stringify(next));
+    } catch {}
+  };
+
+  if (!canSendFirstPartyBeacon() || typeof fetch !== 'function') {
+    recordLocally();
+    trackFeatureUsage(featureKey);
+    return { ok: true, delivered: 'local_fallback' };
+  }
+
+  try {
+    const resp = await fetch('/api/feedback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kind: payload.kind,
+        message,
+        email,
+        rating,
+        authState: currentAuthUid ? 'signed_in' : 'guest',
+        viewport: getViewportBucket(),
+        visitorId: getAnonymousVisitorId(),
+      }),
+    });
+    if (!resp.ok) {
+      return {
+        ok: false,
+        delivered: 'cloud',
+        error: resp.status === 429 ? 'Too many submissions. Please try again in a minute.' : 'Could not send right now. Please try again.',
+      };
+    }
+    recordLocally();
+    trackFeatureUsage(featureKey);
+    flushMetricsBeacons(false);
+    return { ok: true, delivered: 'cloud' };
+  } catch {
+    return { ok: false, delivered: 'cloud', error: 'Network error. Please try again when online.' };
+  }
 };
 
 // ==================== Foreground Time-on-Page Tracker ====================
@@ -652,6 +816,10 @@ export const getAggregatedLaunchMetrics = (
     .sort((a, b) => b.count - a.count);
 
   const daysTracked = series.filter((d) => d.visits > 0 || d.totalActiveSeconds > 0).length;
+  const prompts = featureTotals.sign_in_prompt ?? 0;
+  const completions = featureTotals.sign_in_complete ?? 0;
+  const conversionRatePct =
+    prompts > 0 ? Math.min(100, Math.round((completions / prompts) * 100)) : null;
 
   return {
     daysTracked,
@@ -659,6 +827,12 @@ export const getAggregatedLaunchMetrics = (
     todayVisits,
     totalActiveSeconds,
     avgVisitSeconds: totalVisits > 0 ? Math.round(totalActiveSeconds / totalVisits) : 0,
+    cohort: getVisitorCohortInfo(nowMs),
+    signInFunnel: {
+      prompts,
+      completions,
+      conversionRatePct,
+    },
     pageBreakdown,
     featureBreakdown,
     dailyTrend: series.map((d) => ({
