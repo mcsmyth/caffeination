@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Coffee Timer admin</title>
+    <link rel="stylesheet" href="/admin/admin.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div>
+        <p class="eyebrow">Coffee Timer</p>
+        <h1>Admin backoffice</h1>
+      </div>
+      <div id="session-bar" class="session-bar hidden">
+        <span id="admin-identity"></span>
+        <button type="button" id="sign-out">Sign out</button>
+      </div>
+    </header>
+
+    <main>
+      <section id="setup-panel" class="card hidden">
+        <h2>Server setup needed</h2>
+        <p id="setup-copy"></p>
+      </section>
+
+      <section id="signin-panel" class="card">
+        <h2>Sign in</h2>
+        <p>Only the allowlisted owner account can open user records. Sign in with Google.</p>
+        <button type="button" id="sign-in">Sign in with Google</button>
+        <p id="signin-error" class="error" hidden></p>
+      </section>
+
+      <section id="workspace" class="hidden">
+        <section class="card">
+          <h2>Look up a signed-in user</h2>
+          <form id="lookup-form" class="lookup">
+            <label>
+              Google email or Firebase UID
+              <input id="lookup-query" name="q" autocomplete="off" required />
+            </label>
+            <button type="submit">Look up</button>
+          </form>
+          <p id="lookup-error" class="error" hidden></p>
+        </section>
+
+        <section id="user-panel" class="hidden">
+          <section class="card">
+            <h2>Account</h2>
+            <dl id="account-details" class="details"></dl>
+          </section>
+
+          <section class="card">
+            <h2>Profile</h2>
+            <form id="profile-form" class="stack">
+              <label>Display name <input name="displayName" maxlength="100" required /></label>
+              <label>Tagline <input name="tagline" maxlength="160" /></label>
+              <label>Timezone <input name="timezone" maxlength="100" required /></label>
+              <button type="submit">Save profile</button>
+            </form>
+          </section>
+
+          <section class="card">
+            <h2>Preferences</h2>
+            <form id="preferences-form" class="grid">
+              <label>Custom time (seconds) <input name="customTimeSeconds" type="number" min="60" max="14400" /></label>
+              <label>Daily goal (minutes) <input name="dailyGoalMinutes" type="number" min="15" max="480" /></label>
+              <label>Scene
+                <select name="coffeeShopImageId">
+                  <option value="coffee-shop-1">coffee-shop-1</option>
+                  <option value="coffee-shop-2">coffee-shop-2</option>
+                  <option value="matcha-shop-1">matcha-shop-1</option>
+                </select>
+              </label>
+              <label>Song index <input name="selectedSongIndex" type="number" min="0" max="50" /></label>
+              <label>Music volume <input name="musicVolume" type="number" min="0" max="1" step="0.01" /></label>
+              <label>Chime
+                <select name="chimeType">
+                  <option value="bell">bell</option>
+                  <option value="marimba">marimba</option>
+                  <option value="gong">gong</option>
+                  <option value="none">none</option>
+                </select>
+              </label>
+              <label>Sessions per cycle <input name="sessionsPerCycle" type="number" min="2" max="6" /></label>
+              <label class="check"><input name="darkMode" type="checkbox" /> Dark mode</label>
+              <label class="check"><input name="musicMuted" type="checkbox" /> Music muted</label>
+              <label class="check"><input name="autoStartBreaks" type="checkbox" /> Auto-start breaks</label>
+              <label class="check"><input name="autoStartFocus" type="checkbox" /> Auto-start focus</label>
+              <label class="check"><input name="showProgressCup" type="checkbox" /> Show progress cup</label>
+              <label class="check"><input name="ambientLighting" type="checkbox" /> Ambient lighting</label>
+              <label class="check"><input name="wakeLockEnabled" type="checkbox" /> Wake lock</label>
+              <label>Rain <input name="rain" type="number" min="0" max="1" step="0.01" /></label>
+              <label>Cafe <input name="cafe" type="number" min="0" max="1" step="0.01" /></label>
+              <label>Vinyl <input name="vinyl" type="number" min="0" max="1" step="0.01" /></label>
+              <label>Fireplace <input name="fireplace" type="number" min="0" max="1" step="0.01" /></label>
+              <button type="submit">Save preferences</button>
+            </form>
+          </section>
+
+          <section class="card">
+            <h2>Loyalty stamps</h2>
+            <form id="loyalty-form" class="grid">
+              <label>Total stamps <input name="totalStamps" type="number" min="0" max="1000000" /></label>
+              <label>Completed cards <input name="completedCards" type="number" min="0" max="100000" /></label>
+              <label>Selected drink
+                <select name="selectedDrinkId">
+                  <option value="pour-over">pour-over</option>
+                  <option value="espresso">espresso</option>
+                  <option value="matcha-latte">matcha-latte</option>
+                  <option value="strawberry-milk">strawberry-milk</option>
+                  <option value="cold-brew">cold-brew</option>
+                  <option value="honey-cortado">honey-cortado</option>
+                </select>
+              </label>
+              <button type="submit">Save loyalty</button>
+            </form>
+          </section>
+
+          <section class="card">
+            <h2>Todos</h2>
+            <div id="todos-list" class="list"></div>
+          </section>
+
+          <section class="card">
+            <h2>Sessions</h2>
+            <div id="sessions-list" class="list"></div>
+          </section>
+        </section>
+      </section>
+
+      <p id="status-note" class="status" hidden></p>
+    </main>
+
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+    <script src="/admin/admin.js"></script>
+  </body>
+</html>

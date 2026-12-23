@@ -9,6 +9,7 @@
     "@dnd-kit/utilities": "^3.2.2",
     "dexie": "^4.4.2",
     "firebase": "^13.5.1",
+    "firebase-admin": "^13.6.0",
     "lucide-react": "^0.540.0",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
@@ -19,7 +20,9 @@
   "scripts": {
     "start": "react-scripts start",
     "build": "react-scripts build",
-    "test": "react-scripts test",
+    "test": "react-scripts test --watchAll=false && npm run test:admin",
+    "test:admin": "node --test server/admin/*.test.js",
+    "start:server": "node server.js",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "eject": "react-scripts eject",

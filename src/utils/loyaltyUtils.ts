@@ -282,6 +282,26 @@ export const mergeLoyaltyStates = (
   if (!remote) return sanitizeLoyaltyState(local);
   const safeLocal = sanitizeLoyaltyState(local);
   const safeRemote = sanitizeLoyaltyState(remote);
+  const claimedOrderKeys = Array.from(
+    new Set([...safeRemote.claimedOrderKeys, ...safeLocal.claimedOrderKeys])
+  ).slice(-100);
+
+  // A newer cloud write, including an admin stamp correction, must win over a
+  // stale device. Equal timestamps keep the historical max-progress merge.
+  if (safeRemote.updatedAt > safeLocal.updatedAt) {
+    return sanitizeLoyaltyState({
+      ...safeRemote,
+      claimedOrderKeys,
+      updatedAt: safeRemote.updatedAt,
+    });
+  }
+  if (safeLocal.updatedAt > safeRemote.updatedAt) {
+    return sanitizeLoyaltyState({
+      ...safeLocal,
+      claimedOrderKeys,
+      updatedAt: safeLocal.updatedAt,
+    });
+  }
 
   const totalStamps = Math.max(safeLocal.totalStamps, safeRemote.totalStamps);
   const completedCards = Math.max(
@@ -289,20 +309,13 @@ export const mergeLoyaltyStates = (
     safeRemote.completedCards,
     Math.floor(totalStamps / STAMPS_PER_CARD)
   );
-  const claimedOrderKeys = Array.from(
-    new Set([...safeRemote.claimedOrderKeys, ...safeLocal.claimedOrderKeys])
-  ).slice(-100);
-  const selectedDrinkId =
-    safeRemote.updatedAt > safeLocal.updatedAt
-      ? safeRemote.selectedDrinkId
-      : safeLocal.selectedDrinkId;
 
   return sanitizeLoyaltyState({
     totalStamps,
     completedCards,
-    selectedDrinkId,
+    selectedDrinkId: safeLocal.selectedDrinkId,
     claimedOrderKeys,
-    updatedAt: Math.max(safeLocal.updatedAt, safeRemote.updatedAt),
+    updatedAt: safeLocal.updatedAt,
   });
 };
 

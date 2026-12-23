@@ -1,0 +1,285 @@
+'use strict';
+
+const { describe, it, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('http');
+const { parseAllowlist, isAllowlisted } = require('./allowlist');
+const { applyLoyaltyPatch, applyPreferencesPatch, applyTodoPatch } = require('./sanitize');
+const { createAdminService } = require('./service');
+const { handleAdminRequest } = require('./http');
+
+const makeDoc = (data) => ({
+  exists: data != null,
+  data: () => data,
+});
+
+const createFakeDb = (seed) => {
+  const store = JSON.parse(JSON.stringify(seed));
+  const audits = [];
+
+  const collectionApi = (path) => ({
+    doc: (id) => docApi(`${path}/${id}`),
+    add: async (row) => {
+      audits.push(row);
+      return { id: `audit-${audits.length}` };
+    },
+    get: async () => {
+      const prefix = `${path}/`;
+      const docs = Object.keys(store)
+        .filter((key) => key.startsWith(prefix) && key.slice(prefix.length).indexOf('/') === -1)
+        .map((key) => ({ data: () => store[key] }));
+      return { docs };
+    },
+  });
+
+  const docApi = (path) => ({
+    get: async () => makeDoc(store[path] || null),
+    set: async (value) => {
+      store[path] = value;
+    },
+    collection: (name) => collectionApi(`${path}/${name}`),
+  });
+
+  return {
+    store,
+    audits,
+    collection: (name) => collectionApi(name),
+  };
+};
+
+describe('admin allowlist', () => {
+  it('denies everyone when ADMIN_ALLOWLIST is empty', () => {
+    const allowlist = parseAllowlist('');
+    assert.equal(allowlist.configured, false);
+    assert.equal(isAllowlisted(allowlist, { uid: 'abc', email: 'owner@example.com', emailVerified: true }), false);
+  });
+
+  it('matches a configured email or uid and rejects other accounts', () => {
+    const allowlist = parseAllowlist('Owner@Example.com, uid-mark-1');
+    assert.equal(isAllowlisted(allowlist, { uid: 'other', email: 'owner@example.com', emailVerified: true }), true);
+    assert.equal(isAllowlisted(allowlist, { uid: 'uid-mark-1', email: 'other@example.com', emailVerified: true }), true);
+    assert.equal(isAllowlisted(allowlist, { uid: 'other', email: 'other@example.com', emailVerified: true }), false);
+    assert.equal(isAllowlisted(allowlist, { uid: 'other', email: 'owner@example.com', emailVerified: false }), false);
+  });
+});
+
+describe('admin corrections bump updatedAt', () => {
+  it('bumps preference and loyalty timestamps', () => {
+    const profile = {
+      uid: 'user-1',
+      displayName: 'Pat',
+      tagline: '',
+      timezone: 'UTC',
+      createdAt: 10,
+      updatedAt: 10,
+      preferences: { customTimeSeconds: 1500, updatedAt: 10 },
+      stats: { longestStreak: 0, totalFocusSeconds: 0, totalSessions: 0, updatedAt: 10 },
+      loyalty: { totalStamps: 12, completedCards: 1, selectedDrinkId: 'espresso', claimedOrderKeys: [], updatedAt: 10 },
+    };
+    const prefs = applyPreferencesPatch(profile, { customTimeSeconds: 1800 }, 50);
+    const loyalty = applyLoyaltyPatch(profile, { totalStamps: 7 }, 60);
+    assert.equal(prefs.updatedAt, 50);
+    assert.equal(prefs.preferences.updatedAt, 50);
+    assert.equal(prefs.preferences.customTimeSeconds, 1800);
+    assert.equal(loyalty.updatedAt, 60);
+    assert.equal(loyalty.loyalty.updatedAt, 60);
+    assert.equal(loyalty.loyalty.totalStamps, 7);
+    assert.equal(loyalty.loyalty.completedCards, 0);
+  });
+
+  it('bumps todo updatedAt and keeps createdAt', () => {
+    const next = applyTodoPatch(
+      { id: 't1', text: 'Old', completed: false, createdAt: 5, updatedAt: 5, order: 5 },
+      { text: 'Fixed', completed: true },
+      't1',
+      99
+    );
+    assert.equal(next.createdAt, 5);
+    assert.equal(next.updatedAt, 99);
+    assert.equal(next.text, 'Fixed');
+    assert.equal(next.completed, true);
+  });
+});
+
+describe('admin service lookup and audit', () => {
+  it('looks up by email, writes an audit row, and records a loyalty correction', async () => {
+    const db = createFakeDb({
+      'users/user-1': {
+        uid: 'user-1',
+        displayName: 'Pat',
+        tagline: '',
+        timezone: 'UTC',
+        createdAt: 10,
+        updatedAt: 10,
+        preferences: {
+          customTimeSeconds: 1500,
+          dailyGoalMinutes: 120,
+          darkMode: false,
+          coffeeShopImageId: 'coffee-shop-1',
+          selectedSongIndex: 0,
+          musicVolume: 0.3,
+          musicMuted: false,
+          ambientVolumes: { rain: 0, cafe: 0, vinyl: 0, fireplace: 0 },
+          chimeType: 'bell',
+          cycleSettings: { sessionsPerCycle: 4, autoStartBreaks: false, autoStartFocus: false },
+          showProgressCup: true,
+          ambientLighting: false,
+          wakeLockEnabled: true,
+          updatedAt: 10,
+        },
+        stats: { longestStreak: 1, totalFocusSeconds: 60, totalSessions: 1, updatedAt: 10 },
+        loyalty: {
+          totalStamps: 12,
+          completedCards: 1,
+          selectedDrinkId: 'espresso',
+          claimedOrderKeys: [],
+          updatedAt: 10,
+        },
+      },
+      'users/user-1/todos/todo-1': {
+        id: 'todo-1',
+        text: 'Write notes',
+        completed: false,
+        createdAt: 11,
+        updatedAt: 11,
+        order: 11,
+      },
+    });
+    const auth = {
+      getUserByEmail: async (email) => {
+        assert.equal(email, 'pat@example.com');
+        return { uid: 'user-1', email, emailVerified: true, metadata: {} };
+      },
+      getUser: async (uid) => ({ uid, email: 'pat@example.com', emailVerified: true, metadata: {} }),
+    };
+    const service = createAdminService({ auth, db, now: () => 1234 });
+    const admin = { uid: 'admin-1', email: 'admin@example.com' };
+
+    const found = await service.lookupUser('pat@example.com', admin);
+    assert.equal(found.auth.uid, 'user-1');
+    assert.equal(found.todos.length, 1);
+    assert.equal(db.audits[0].action, 'lookup_user');
+
+    const next = await service.correctLoyalty('user-1', { totalStamps: 7 }, admin);
+    assert.equal(next.loyalty.totalStamps, 7);
+    assert.equal(next.loyalty.completedCards, 0);
+    assert.equal(next.loyalty.updatedAt, 1234);
+    assert.equal(db.store['users/user-1'].loyalty.totalStamps, 7);
+    assert.equal(db.audits[1].action, 'correct_loyalty');
+    assert.equal(db.audits[1].before.totalStamps, 12);
+    assert.equal(db.audits[1].after.totalStamps, 7);
+  });
+});
+
+describe('admin HTTP access control', () => {
+  let server;
+  let port;
+  const originalAllowlist = process.env.ADMIN_ALLOWLIST;
+
+  const request = (method, path, { token, body } = {}) =>
+    new Promise((resolve, reject) => {
+      const req = http.request(
+        {
+          hostname: '127.0.0.1',
+          port,
+          path,
+          method,
+          headers: {
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            ...(body ? { 'Content-Type': 'application/json' } : {}),
+          },
+        },
+        (res) => {
+          const chunks = [];
+          res.on('data', (chunk) => chunks.push(chunk));
+          res.on('end', () => {
+            const text = Buffer.concat(chunks).toString('utf8');
+            resolve({ status: res.statusCode, body: text ? JSON.parse(text) : null });
+          });
+        }
+      );
+      req.on('error', reject);
+      if (body) req.write(JSON.stringify(body));
+      req.end();
+    });
+
+  before(async () => {
+    process.env.ADMIN_ALLOWLIST = 'owner@example.com';
+    const db = createFakeDb({
+      'users/user-1': {
+        uid: 'user-1',
+        displayName: 'Pat',
+        tagline: '',
+        timezone: 'UTC',
+        createdAt: 10,
+        updatedAt: 10,
+        preferences: { customTimeSeconds: 1500, updatedAt: 10 },
+        stats: { longestStreak: 0, totalFocusSeconds: 0, totalSessions: 0, updatedAt: 10 },
+      },
+    });
+    const services = {
+      configured: true,
+      publicConfig: { apiKey: 'public-web-key', authDomain: 'example.firebaseapp.com', projectId: 'demo', appId: 'app' },
+      db,
+      auth: {
+        verifyIdToken: async (token) => {
+          if (token === 'owner-token') {
+            return { uid: 'admin-1', email: 'owner@example.com', email_verified: true };
+          }
+          if (token === 'other-token') {
+            return { uid: 'user-2', email: 'other@example.com', email_verified: true };
+          }
+          throw new Error('bad token');
+        },
+        getUser: async (uid) => ({ uid, email: 'pat@example.com', emailVerified: true, metadata: {} }),
+        getUserByEmail: async () => {
+          throw Object.assign(new Error('missing'), { code: 'auth/user-not-found' });
+        },
+      },
+    };
+
+    server = http.createServer((req, res) => {
+      const url = new URL(req.url, 'http://127.0.0.1');
+      handleAdminRequest(req, res, url.pathname, url.searchParams, { services });
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    port = server.address().port;
+  });
+
+  after(async () => {
+    process.env.ADMIN_ALLOWLIST = originalAllowlist;
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  it('serves the admin page and rejects unauthenticated API calls', async () => {
+    const page = await new Promise((resolve, reject) => {
+      http.get({ hostname: '127.0.0.1', port, path: '/admin' }, (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString('utf8') }));
+      }).on('error', reject);
+    });
+    assert.equal(page.status, 200);
+    assert.match(page.text, /Admin backoffice/);
+
+    const unauth = await request('GET', '/api/admin/me');
+    assert.equal(unauth.status, 401);
+  });
+
+  it('rejects a signed-in account that is not on the allowlist', async () => {
+    const denied = await request('GET', '/api/admin/me', { token: 'other-token' });
+    assert.equal(denied.status, 403);
+    assert.equal(denied.body.error, 'forbidden');
+  });
+
+  it('lets the allowlisted owner look up a user by UID', async () => {
+    const me = await request('GET', '/api/admin/me', { token: 'owner-token' });
+    assert.equal(me.status, 200);
+    assert.equal(me.body.email, 'owner@example.com');
+
+    const lookup = await request('GET', '/api/admin/users?q=user-1', { token: 'owner-token' });
+    assert.equal(lookup.status, 200);
+    assert.equal(lookup.body.auth.uid, 'user-1');
+    assert.equal(lookup.body.profile.displayName, 'Pat');
+  });
+});

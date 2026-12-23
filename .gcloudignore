@@ -1,5 +1,5 @@
 # Exclude dev/source/git files from Cloud Run --no-build source uploads
-# Keep build/, server.js, Procfile, and package.json
+# Keep build/, server.js, server/, Procfile, package.json, and public Firebase web config
 .git/
 .gitignore
 .github/
@@ -22,4 +22,4 @@ build/static/css/*.map
 firebase-blueprint.json
 firestore.rules
 .firebaserc
-firebase-applet-config.json
+# firebase-applet-config.json is public web config used by the admin sign-in page
