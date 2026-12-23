@@ -201,6 +201,39 @@
         }
       },
       "required": ["dateKey", "focusSeconds", "sessionCount", "tasksCompleted", "updatedAt"]
+    },
+    "UsageMetricsDaily": {
+      "title": "Daily Usage Metrics",
+      "description": "Private per-day product engagement rollup (visits, time per view, and feature usage counts) with zero PII.",
+      "type": "object",
+      "properties": {
+        "dateKey": {
+          "type": "string",
+          "description": "Local calendar date key in YYYY-MM-DD format matching document ID.",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "visits": {
+          "type": "number",
+          "description": "Number of site visits recorded on this day."
+        },
+        "totalActiveSeconds": {
+          "type": "number",
+          "description": "Total active foreground seconds spent in the app on this day."
+        },
+        "pageSeconds": {
+          "type": "object",
+          "description": "Map of allowlisted view keys (timer_idle, timer_focus, analytics, settings, tasks, brew_menu, loyalty_card, command_palette, profile, sign_in) to seconds spent."
+        },
+        "featureCounts": {
+          "type": "object",
+          "description": "Map of allowlisted feature event keys to usage counts."
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Unix epoch milliseconds when metrics were last updated."
+        }
+      },
+      "required": ["dateKey", "visits", "totalActiveSeconds", "pageSeconds", "featureCounts", "updatedAt"]
     }
   },
   "firestore": {
@@ -219,6 +252,10 @@
     "/users/{userId}/dailySummaries/{dateKey}": {
       "schema": "DailySummary",
       "description": "Private daily aggregated focus summaries for scalable long-term analytics (owner-only)."
+    },
+    "/users/{userId}/usageMetrics/{dateKey}": {
+      "schema": "UsageMetricsDaily",
+      "description": "Private daily soft-launch usage metrics (visits, time on views, feature counts) belonging to the user (owner-only)."
     }
   }
 }
