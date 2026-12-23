@@ -217,7 +217,7 @@
       show(els.setupPanel, true);
       show(els.signinPanel, false);
       const missing = [];
-      if (!status.allowlistConfigured) missing.push('ADMIN_ALLOWLIST with Mark’s Google email or Firebase UID');
+      if (!status.allowlistConfigured) missing.push('ADMIN_ALLOWLIST with an allowed Google email or Firebase UID');
       if (!status.adminApiConfigured) missing.push('FIREBASE_SERVICE_ACCOUNT_JSON or GOOGLE_APPLICATION_CREDENTIALS');
       if (!status.publicConfigAvailable) missing.push('Firebase web config for Google sign-in');
       els.setupCopy.textContent = 'Set ' + missing.join('; ') + '. Credentials stay on the server.';

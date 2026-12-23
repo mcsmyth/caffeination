@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { parseAllowlist, isAllowlisted } = require('./allowlist');
+const { resolveAllowlist, isAllowlisted } = require('./allowlist');
 const { getAdminServices, loadPublicFirebaseConfig } = require('./firebaseAdmin');
 const { createAdminService } = require('./service');
 
@@ -84,7 +84,7 @@ const serveAdminUiFile = (res, fileName, contentType) => {
   });
 };
 
-const getAllowlist = () => parseAllowlist(process.env.ADMIN_ALLOWLIST || '');
+const getAllowlist = () => resolveAllowlist(process.env.ADMIN_ALLOWLIST);
 
 const authenticateAdmin = async (req, services) => {
   const token = readBearerToken(req);
