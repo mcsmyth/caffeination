@@ -14,7 +14,7 @@ import { TimerPresets } from './TimerPresets';
 import { TodoListPanel } from './TodoListPanel';
 import { ModeSelector } from './ModeSelector';
 import { SettingsPanel } from './SettingsPanel';
-import { AnalyticsView } from './AnalyticsView';
+import { AnalyticsView, AnalyticsViewTab } from './AnalyticsView';
 import { SongChangeToast } from './SongChangeToast';
 import { SessionSummaryModal } from './SessionSummaryModal';
 import { DailyStatsBar } from './DailyStatsBar';
@@ -78,6 +78,15 @@ import {
   openMiniTimerPiP,
   updateLiveFavicon,
 } from '../../utils/pipAndFaviconUtils';
+import {
+  enterPageView,
+  flushActivePageTime,
+  handlePageVisibilityChange,
+  MetricPageKey,
+  recordSiteVisit,
+  setMetricsAuthContext,
+  trackFeatureUsage,
+} from '../../utils/metricsUtils';
 import { FocusSession } from '../../db/db';
 import {
   generateSessionId,
@@ -232,6 +241,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
   const [isTodoPanelOpen, setIsTodoPanelOpen] = useState<boolean>(false);
   const [showAnalytics, setShowAnalytics] = useState<boolean>(false);
+  const [analyticsInitialTab, setAnalyticsInitialTab] = useState<AnalyticsViewTab>('sessions');
   const [resetConfirm, setResetConfirm] = useState<{
     elapsedSeconds: number;
     drinkId: BrewDrinkId;
@@ -520,6 +530,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       if (spillInfo) {
         recordSpilledDrink(spillInfo.drinkId, spillInfo.elapsedSeconds);
       }
+      trackFeatureUsage('timer_reset');
       setResetConfirm(null);
       extendedSecondsRef.current = 0;
       setExtendedSeconds(0);
@@ -637,6 +648,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     );
     saveTodos(updated);
     setActiveTaskId(null);
+    trackFeatureUsage('task_complete');
   };
 
   // Live browser tab title with countdown and active task
@@ -732,6 +744,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
 
         if (sessionKind === 'focus') {
           brewReward = recordBrewedSession(newSession, getCachedSessions());
+          trackFeatureUsage('timer_complete');
         }
 
         // Add focus minutes to the active task (focus sessions only)
@@ -823,6 +836,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       setExtendedSeconds(0);
       completedDurationOverrideRef.current = null;
       timer.setTime(seconds);
+      trackFeatureUsage('preset_change');
     },
     [timer]
   );
@@ -839,6 +853,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     // Save to localStorage
     localStorage.setItem(STORAGE_KEY, seconds.toString());
     window.dispatchEvent(new CustomEvent('localPreferenceChanged', { detail: { key: STORAGE_KEY } }));
+    trackFeatureUsage('custom_time_set');
   };
 
   const handleQuickAddTask = useCallback(
@@ -848,6 +863,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       const nextTodo = createTodo(parsed.text, parsed.estimateMinutes);
       const updated = [...loadTodos(), nextTodo];
       saveTodos(updated);
+      trackFeatureUsage('task_add');
       setShowAnalytics(false);
       showToast(
         parsed.estimateMinutes
@@ -887,12 +903,16 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       completedDurationOverrideRef.current = null;
       timer.setTime(seconds);
       setAutoStartTick((t) => t + 1);
+      trackFeatureUsage(isFreePreset ? 'preset_change' : 'custom_time_set');
     },
     [featureAccess.customTime, timer]
   );
 
   const handleCopyStandup = useCallback(async () => {
     const res = await copyStandupToClipboard();
+    if (res.copied) {
+      trackFeatureUsage('standup_copy');
+    }
     showToast(res.copied ? 'Daily standup copied (Markdown)' : 'Could not copy standup');
   }, [showToast]);
 
@@ -927,6 +947,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     if (controller) {
       pipControllerRef.current = controller;
       setIsPiPOpen(true);
+      trackFeatureUsage('pip_open');
     } else {
       showToast('Floating mini-timer unavailable in this browser');
     }
@@ -1067,6 +1088,111 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     !timer.isComplete && timer.timeRemaining > 0
       ? formatEndsAtTime(timer.timeRemaining)
       : undefined;
+
+  // Soft-Launch Telemetry: site visits, foreground visibility, pagehide beacon flush, audio/scene events
+  useEffect(() => {
+    recordSiteVisit();
+
+    let lastAmbienceTrackAt = 0;
+    const onVisibilityChange = () => {
+      handlePageVisibilityChange(document.visibilityState !== 'hidden');
+    };
+    const onPageHide = () => {
+      flushActivePageTime(Date.now(), true);
+    };
+    const onAmbienceChanged = () => {
+      const now = Date.now();
+      if (now - lastAmbienceTrackAt >= 1500) {
+        lastAmbienceTrackAt = now;
+        trackFeatureUsage('ambience_use', 1, now);
+      }
+    };
+    const onMusicMuted = () => trackFeatureUsage('music_toggle');
+    const onSceneChanged = () => trackFeatureUsage('scene_change');
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener(AMBIENT_CHANGED_EVENT, onAmbienceChanged);
+    window.addEventListener('musicMuteToggled', onMusicMuted);
+    window.addEventListener('coffeeShopImageChanged', onSceneChanged);
+
+    return () => {
+      flushActivePageTime(Date.now(), true);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener(AMBIENT_CHANGED_EVENT, onAmbienceChanged);
+      window.removeEventListener('musicMuteToggled', onMusicMuted);
+      window.removeEventListener('coffeeShopImageChanged', onSceneChanged);
+    };
+  }, []);
+
+  // Keep telemetry auth tag & Firestore daily rollup sync aligned with signed-in user
+  useEffect(() => {
+    setMetricsAuthContext(user?.uid ?? null);
+  }, [user?.uid]);
+
+  // Track active foreground page / view duration
+  useEffect(() => {
+    const activePage: MetricPageKey = isCommandPaletteOpen
+      ? 'command_palette'
+      : isSignInOpen
+        ? 'sign_in'
+        : isProfileOpen
+          ? 'profile'
+          : isDrinkPickerOpen
+            ? 'brew_menu'
+            : isLoyaltyCardOpen
+              ? 'loyalty_card'
+              : isSettingsOpen
+                ? 'settings'
+                : isTodoPanelOpen
+                  ? 'tasks'
+                  : showAnalytics
+                    ? 'analytics'
+                    : isSessionActive
+                      ? 'timer_focus'
+                      : 'timer_idle';
+    enterPageView(activePage);
+  }, [
+    isCommandPaletteOpen,
+    isSignInOpen,
+    isProfileOpen,
+    isDrinkPickerOpen,
+    isLoyaltyCardOpen,
+    isSettingsOpen,
+    isTodoPanelOpen,
+    showAnalytics,
+    isSessionActive,
+  ]);
+
+  // Track discrete timer start & modal/view open events on rising edge
+  const prevTimerRunningRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (timer.isRunning && !prevTimerRunningRef.current) {
+      trackFeatureUsage('timer_start');
+    }
+    prevTimerRunningRef.current = timer.isRunning;
+  }, [timer.isRunning]);
+
+  const prevModalTelemetryRef = useRef({
+    loyalty: false,
+    palette: false,
+    signIn: false,
+    analytics: false,
+  });
+  useEffect(() => {
+    const prev = prevModalTelemetryRef.current;
+    if (isLoyaltyCardOpen && !prev.loyalty) trackFeatureUsage('loyalty_view');
+    if (isCommandPaletteOpen && !prev.palette) trackFeatureUsage('command_palette');
+    if (isSignInOpen && !prev.signIn) trackFeatureUsage('sign_in_prompt');
+    if (showAnalytics && !prev.analytics) trackFeatureUsage('analytics_view');
+    prevModalTelemetryRef.current = {
+      loyalty: isLoyaltyCardOpen,
+      palette: isCommandPaletteOpen,
+      signIn: isSignInOpen,
+      analytics: showAnalytics,
+    };
+  }, [isLoyaltyCardOpen, isCommandPaletteOpen, isSignInOpen, showAnalytics]);
 
   // Dynamic SVG browser-tab favicon showing live progress ring
   useEffect(() => {
@@ -1577,17 +1703,34 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     });
 
     if (featureAccess.analytics) {
-      cmds.push({
-        id: 'nav-analytics',
-        title: showAnalytics ? 'Back to Timer' : 'Open Focus Analytics',
-        subtitle: showAnalytics
-          ? 'Return to main Pomodoro timer'
-          : 'View charts, 90-day heatmap, session history & insights',
-        category: 'Navigation & Data',
-        keywords: ['stats', 'charts', 'heatmap', 'history', 'report', 'streak'],
-        iconName: 'analytics',
-        onSelect: () => setShowAnalytics((prev) => !prev),
-      });
+      cmds.push(
+        {
+          id: 'nav-analytics',
+          title: showAnalytics ? 'Back to Timer' : 'Open Focus Analytics',
+          subtitle: showAnalytics
+            ? 'Return to main Pomodoro timer'
+            : 'View charts, 90-day heatmap, session history & insights',
+          category: 'Navigation & Data',
+          keywords: ['stats', 'charts', 'heatmap', 'history', 'report', 'streak'],
+          iconName: 'analytics',
+          onSelect: () => {
+            setAnalyticsInitialTab('sessions');
+            setShowAnalytics((prev) => !prev);
+          },
+        },
+        {
+          id: 'nav-launch-metrics',
+          title: 'Open Soft-Launch Metrics',
+          subtitle: 'View site visits, time on views, feature adoption & Cloud Logging query',
+          category: 'Navigation & Data',
+          keywords: ['metrics', 'telemetry', 'visits', 'retention', 'launch', 'usage', 'adoption'],
+          iconName: 'analytics',
+          onSelect: () => {
+            setAnalyticsInitialTab('metrics');
+            setShowAnalytics(true);
+          },
+        }
+      );
     }
 
     cmds.push(
@@ -1753,7 +1896,10 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
   if (showAnalytics && featureAccess.analytics) {
     return (
       <>
-        <AnalyticsView onBack={() => setShowAnalytics(false)} />
+        <AnalyticsView
+          onBack={() => setShowAnalytics(false)}
+          initialTab={analyticsInitialTab}
+        />
         <CommandPalette
           isOpen={isCommandPaletteOpen}
           onClose={() => setIsCommandPaletteOpen(false)}
@@ -2220,7 +2366,10 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           {featureAccess.analytics && (
             <button
               type="button"
-              onClick={() => setShowAnalytics(true)}
+              onClick={() => {
+                setAnalyticsInitialTab('sessions');
+                setShowAnalytics(true);
+              }}
               className="flex items-center justify-center w-11 h-11 rounded-full text-white/85 hover:text-white hover:bg-white/10 active:scale-95 transition-all focus:outline-none focus:ring-2 focus:ring-amber-400/75"
               aria-label="View Analytics"
               title="Focus Analytics"
@@ -2274,7 +2423,10 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         isOpen={isDrinkPickerOpen}
         onClose={() => setIsDrinkPickerOpen(false)}
         selectedDrinkId={effectiveDrink.id}
-        onSelectDrink={(drinkId) => setSelectedBrewDrinkId(drinkId)}
+        onSelectDrink={(drinkId) => {
+          setSelectedBrewDrinkId(drinkId);
+          trackFeatureUsage('drink_pick');
+        }}
         isSignedIn={Boolean(user)}
         completedCards={loyaltyState.completedCards}
         onRequestSignIn={isCloudConfigured ? () => setIsSignInOpen(true) : undefined}
@@ -2342,6 +2494,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
               onSubmit={(e) => {
                 e.preventDefault();
                 if (quickCaptureText.trim()) {
+                  trackFeatureUsage('quick_capture');
                   handleQuickAddTask(quickCaptureText);
                   setQuickCaptureText('');
                   setIsQuickCaptureOpen(false);

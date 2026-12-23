@@ -77,6 +77,7 @@ import {
   downloadSessionsCsv,
   importBackupJson,
 } from '../../utils/dataPortabilityUtils';
+import { isMetricsEnabled, setMetricsEnabled } from '../../utils/metricsUtils';
 
 interface SettingsPanelProps {
   isOpen: boolean;
@@ -158,6 +159,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [wakeLockEnabled, setWakeLockEnabledState] = useState<boolean>(getWakeLockEnabled);
   const [showProgressCup, setShowProgressCupState] = useState<boolean>(getShowProgressCup);
   const [ambientLighting, setAmbientLightingState] = useState<boolean>(getAmbientLightingEnabled);
+  const [metricsEnabled, setMetricsEnabledState] = useState<boolean>(isMetricsEnabled);
   const [statusMessage, setStatusMessage] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -179,6 +181,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     setWakeLockEnabledState(getWakeLockEnabled());
     setShowProgressCupState(getShowProgressCup());
     setAmbientLightingState(getAmbientLightingEnabled());
+    setMetricsEnabledState(isMetricsEnabled());
     setStatusMessage(null);
   }, [isOpen]);
 
@@ -984,6 +987,34 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     ? 'Your data is synced privately to your Google account with an offline local copy.'
                     : 'Stored locally on this device.'}
                 </p>
+              </section>
+
+              {/* Privacy & Soft-Launch Usage Metrics */}
+              <section>
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400 px-3 mb-2">
+                  Privacy &amp; Usage Metrics
+                </h3>
+                <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-black/5 dark:border-white/10 overflow-hidden">
+                  <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[60px]">
+                    <div className="min-w-0">
+                      <p className="text-[15px] font-medium text-gray-900 dark:text-white">
+                        Anonymous Usage Metrics
+                      </p>
+                      <p className="text-xs text-gray-500 dark:text-gray-400 leading-relaxed">
+                        Measures site visits, time on views &amp; feature usage to improve Caffeination. No task text, email, or PII is ever sent.
+                      </p>
+                    </div>
+                    <HigSwitch
+                      checked={metricsEnabled}
+                      onToggle={() => {
+                        const next = !metricsEnabled;
+                        setMetricsEnabledState(next);
+                        setMetricsEnabled(next);
+                      }}
+                      label="Share anonymous usage metrics"
+                    />
+                  </div>
+                </div>
               </section>
             </>
           )}

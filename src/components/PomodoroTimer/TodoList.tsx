@@ -22,6 +22,7 @@ import {
   formatMinutes,
 } from '../../utils/todoUtils';
 import { extractTaskTags, formatEndsAtTime } from '../../utils/taskTextUtils';
+import { trackFeatureUsage } from '../../utils/metricsUtils';
 import { TodoInput } from './TodoInput';
 import { TodoItem as TodoItemComponent } from './TodoItem';
 import { CheckSquare, ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
@@ -163,6 +164,7 @@ export const TodoList: React.FC<TodoListProps> = ({
   const handleAddTodo = (text: string, pomodoroEstimate?: number) => {
     const newTodo = createTodo(text, pomodoroEstimate);
     setTodos((prevTodos) => [...prevTodos, newTodo]);
+    trackFeatureUsage('task_add');
   };
 
   const handleEditTodo = (id: string, text: string, timeEstimateMinutes?: number) => {
@@ -222,6 +224,10 @@ export const TodoList: React.FC<TodoListProps> = ({
   };
 
   const handleToggleTodo = (id: string) => {
+    const targetTodo = todos.find((t) => t.id === id);
+    if (targetTodo && !targetTodo.completed) {
+      trackFeatureUsage('task_complete');
+    }
     setTodos((prevTodos) =>
       prevTodos.map((todo) => {
         if (todo.id === id) {
