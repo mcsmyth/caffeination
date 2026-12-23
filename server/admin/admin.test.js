@@ -3,7 +3,7 @@
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('http');
-const { parseAllowlist, isAllowlisted } = require('./allowlist');
+const { DEFAULT_ADMIN_EMAIL, parseAllowlist, resolveAllowlist, isAllowlisted } = require('./allowlist');
 const { applyLoyaltyPatch, applyPreferencesPatch, applyTodoPatch } = require('./sanitize');
 const { createAdminService } = require('./service');
 const { handleAdminRequest } = require('./http');
@@ -52,6 +52,19 @@ describe('admin allowlist', () => {
     const allowlist = parseAllowlist('');
     assert.equal(allowlist.configured, false);
     assert.equal(isAllowlisted(allowlist, { uid: 'abc', email: 'owner@example.com', emailVerified: true }), false);
+  });
+
+  it('treats the default owner email as allowed when ADMIN_ALLOWLIST is unset', () => {
+    const allowlist = resolveAllowlist(undefined);
+    assert.equal(allowlist.configured, true);
+    assert.equal(
+      isAllowlisted(allowlist, { uid: 'other', email: DEFAULT_ADMIN_EMAIL, emailVerified: true }),
+      true
+    );
+    assert.equal(
+      isAllowlisted(allowlist, { uid: 'other', email: 'other@example.com', emailVerified: true }),
+      false
+    );
   });
 
   it('matches a configured email or uid and rejects other accounts', () => {

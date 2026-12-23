@@ -93,7 +93,6 @@ The first admin backoffice is served by the Node server, not GitHub Pages.
 
 ```bash
 npm run build
-ADMIN_ALLOWLIST='your-google-email-or-firebase-uid' \
 FIREBASE_SERVICE_ACCOUNT_JSON='...' \
 npm run start:server
 ```
@@ -102,12 +101,11 @@ Then open `http://localhost:8080/admin`.
 
 Access rules:
 
-- Only accounts listed in `ADMIN_ALLOWLIST` can use `/api/admin/*`.
-- The allowlist is empty by default, so nobody can open user records until it is set.
+- Only allowlisted accounts can use `/api/admin/*`. The check stays on the server.
+- If `ADMIN_ALLOWLIST` is unset, the server defaults to `smythmarkc@gmail.com`.
+- Set `ADMIN_ALLOWLIST` to override that list. An explicit empty value denies everyone.
 - Lookups and corrections use the Firebase Admin SDK on the server.
 - Service-account credentials must stay in server environment variables. Do not put them in the client or commit them.
-
-The repository identifies the GitHub owner as `mcsmyth`, but it does not identify the owner Google email. Set `ADMIN_ALLOWLIST` to Mark's Google email or Firebase UID.
 
 See `.env.example` for the server variables.
 
