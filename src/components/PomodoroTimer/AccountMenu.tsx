@@ -51,7 +51,7 @@ export const AccountMenu: React.FC<AccountMenuProps> = ({ onOpenProfile, inline 
     <button
       type="button"
       onClick={onOpenProfile}
-      className="flex items-center gap-2 h-9 pl-1.5 pr-3 rounded-full bg-black/35 hover:bg-black/50 backdrop-blur-md border border-white/15 text-white shadow-md transition-all focus:outline-none focus:ring-2 focus:ring-amber-400/70"
+      className="flex items-center gap-2 min-h-[44px] pl-2 pr-3.5 rounded-full hig-glass-interactive text-white focus:outline-none focus:ring-2 focus:ring-amber-400/75"
       aria-label="Open user profile"
       title={`Signed in as ${displayName} (${syncState})`}
     >

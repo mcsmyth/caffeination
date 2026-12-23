@@ -108,7 +108,7 @@ export const TimerPresets: React.FC<TimerPresetsProps> = ({
   return (
     <div className="flex justify-center">
       <div
-        className="inline-flex flex-wrap items-center justify-center gap-1 p-1.5 rounded-2xl sm:rounded-full bg-black/35 backdrop-blur-md border border-white/15 shadow-xl"
+        className="inline-flex flex-wrap items-center justify-center gap-1 p-1.5 rounded-2xl sm:rounded-full hig-glass"
         role="group"
         aria-label="Timer presets"
       >
@@ -121,7 +121,7 @@ export const TimerPresets: React.FC<TimerPresetsProps> = ({
               key={preset.label}
               type="button"
               onClick={() => onSelectPreset(seconds, preset.kind)}
-              className={`px-3.5 py-2 rounded-full text-xs sm:text-sm font-medium transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-amber-400/70 ${
+              className={`min-h-[40px] px-4 py-2 rounded-full text-xs sm:text-sm font-medium transition-all duration-200 active:scale-[0.97] focus:outline-none focus:ring-2 focus:ring-amber-400/75 ${
                 isSelected
                   ? 'bg-white text-gray-900 shadow-md'
                   : 'text-white/80 hover:text-white hover:bg-white/10'
@@ -145,7 +145,7 @@ export const TimerPresets: React.FC<TimerPresetsProps> = ({
         {!customTimeLocked && isEditingCustom ? (
           <form
             onSubmit={handleCustomSubmit}
-            className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white text-gray-900 shadow-md"
+            className="inline-flex items-center gap-1 min-h-[40px] px-3.5 py-1 rounded-full bg-white text-gray-900 shadow-md"
           >
             <input
               ref={inputRef}
@@ -167,7 +167,7 @@ export const TimerPresets: React.FC<TimerPresetsProps> = ({
           <button
             type="button"
             onClick={handleCustomClick}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs sm:text-sm font-medium transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-amber-400/70 ${
+            className={`inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded-full text-xs sm:text-sm font-medium transition-all duration-200 active:scale-[0.97] focus:outline-none focus:ring-2 focus:ring-amber-400/75 ${
               customTimeLocked
                 ? 'text-white/40 hover:text-white/65 hover:bg-white/5 cursor-pointer'
                 : isCustomSelected

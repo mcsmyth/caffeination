@@ -51,7 +51,7 @@ export const ModeSelector: React.FC<ModeSelectorProps> = ({
 
   return (
     <div
-      className="inline-flex items-center gap-1 p-1 rounded-full bg-black/35 backdrop-blur-md border border-white/15 shadow-lg"
+      className="inline-flex items-center gap-1 p-1 rounded-full hig-glass"
       role="group"
       aria-label="Session mode"
     >
@@ -65,7 +65,7 @@ export const ModeSelector: React.FC<ModeSelectorProps> = ({
             key={`${mode.label}-${mode.seconds}`}
             type="button"
             onClick={() => onSelectPreset(mode.seconds, mode.kind)}
-            className={`px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-medium transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-amber-400/70 ${
+            className={`min-h-[38px] px-4 py-1.5 rounded-full text-xs sm:text-sm font-medium transition-all duration-200 active:scale-[0.97] focus:outline-none focus:ring-2 focus:ring-amber-400/75 ${
               isSelected
                 ? 'bg-white text-gray-900 shadow-sm'
                 : 'text-white/80 hover:text-white hover:bg-white/10'
