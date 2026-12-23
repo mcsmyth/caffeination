@@ -50,6 +50,10 @@
         "stats": {
           "type": "object",
           "description": "Aggregated lifetime focus statistics (longestStreak, totalFocusSeconds, totalSessions)."
+        },
+        "loyalty": {
+          "type": "object",
+          "description": "Optional Café Loyalty Punch Card state (totalStamps, completedCards, selectedDrinkId, claimedOrderKeys, updatedAt)."
         }
       },
       "required": [
@@ -152,6 +156,11 @@
           "type": "string",
           "description": "Session kind: focus or break.",
           "pattern": "^(focus|break)$"
+        },
+        "drinkId": {
+          "type": "string",
+          "description": "Optional brewed café drink ID associated with this focus session.",
+          "pattern": "^(pour-over|espresso|matcha-latte|strawberry-milk|cold-brew|honey-cortado)$"
         },
         "taskIds": {
           "type": "array",
