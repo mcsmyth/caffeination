@@ -11,10 +11,8 @@ import { CoffeeMug } from './CoffeeMug';
 import { TimerDisplay } from './TimerDisplay';
 import { TimerControls } from './TimerControls';
 import { TimerPresets } from './TimerPresets';
-import { TodoList } from './TodoList';
 import { TodoListPanel } from './TodoListPanel';
 import { ModeSelector } from './ModeSelector';
-import { SettingsButton } from './SettingsButton';
 import { SettingsPanel } from './SettingsPanel';
 import { AnalyticsView } from './AnalyticsView';
 import { SongChangeToast } from './SongChangeToast';
@@ -57,14 +55,13 @@ import {
   CheckCircle2,
   CircleDot,
   Hourglass,
-  Keyboard,
+  ListTodo,
   Lock,
   LogIn,
   Music,
   Plus,
   Search,
   Settings,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { FocusSession } from '../../db/db';
@@ -802,7 +799,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       } else if (lower === 's') {
         e.preventDefault();
         setIsSettingsOpen((prev) => !prev);
-      } else if (lower === 't' && timer.isRunning && featureAccess.todoList) {
+      } else if (lower === 't' && featureAccess.todoList) {
         e.preventDefault();
         setIsTodoPanelOpen((prev) => !prev);
       } else if ((e.key === '+' || e.key === '=') && timer.isRunning) {
@@ -916,10 +913,10 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     cmds.push(
       {
         id: 'preset-pomodoro',
-        title: 'Pomodoro (25 min)',
-        subtitle: 'Classic 25-minute focus session',
+        title: 'Focus (25 min)',
+        subtitle: 'Classic 25-minute Pomodoro focus session',
         category: 'Timer',
-        keywords: ['focus', 'work', '25', 'preset', 'timer'],
+        keywords: ['pomodoro', 'focus', 'work', '25', 'preset', 'timer'],
         badge:
           initialTime === DEFAULT_PRESETS.POMODORO && sessionKind === 'focus'
             ? 'Selected'
@@ -928,6 +925,22 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         onSelect: () => {
           setShowAnalytics(false);
           handlePresetSelect(DEFAULT_PRESETS.POMODORO, 'focus');
+        },
+      },
+      {
+        id: 'preset-extended',
+        title: 'Deep Focus (30 min)',
+        subtitle: '30-minute extended focus session',
+        category: 'Timer',
+        keywords: ['extended', 'deep work', 'focus', '30', 'preset', 'timer'],
+        badge:
+          initialTime === DEFAULT_PRESETS.EXTENDED && sessionKind === 'focus'
+            ? 'Selected'
+            : undefined,
+        iconName: 'coffee',
+        onSelect: () => {
+          setShowAnalytics(false);
+          handlePresetSelect(DEFAULT_PRESETS.EXTENDED, 'focus');
         },
       },
       {
@@ -961,22 +974,6 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           setShowAnalytics(false);
           handlePresetSelect(DEFAULT_PRESETS.MEDIUM_BREAK, 'break');
         },
-      },
-      {
-        id: 'preset-extended',
-        title: 'Extended Focus (30 min)',
-        subtitle: '30-minute deep work session',
-        category: 'Timer',
-        keywords: ['deep work', 'focus', '30', 'preset', 'timer'],
-        badge:
-          initialTime === DEFAULT_PRESETS.EXTENDED && sessionKind === 'focus'
-            ? 'Selected'
-            : undefined,
-        iconName: 'coffee',
-        onSelect: () => {
-          setShowAnalytics(false);
-          handlePresetSelect(DEFAULT_PRESETS.EXTENDED, 'focus');
-        },
       }
     );
 
@@ -1003,18 +1000,19 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         });
       });
 
-      if (timer.isRunning) {
-        cmds.push({
-          id: 'tasks-toggle-drawer',
-          title: isTodoPanelOpen ? 'Close Task Drawer' : 'Open Task Drawer',
-          subtitle: 'View or manage your Todo List during focus mode',
-          category: 'Tasks',
-          keywords: ['todos', 'list', 'panel', 'sidebar'],
-          shortcut: 'T',
-          iconName: 'list',
-          onSelect: () => setIsTodoPanelOpen((prev) => !prev),
-        });
-      }
+      cmds.push({
+        id: 'tasks-toggle-drawer',
+        title: isTodoPanelOpen ? 'Close Tasks Drawer' : 'Open Tasks Drawer',
+        subtitle: 'View or manage your focus tasks',
+        category: 'Tasks',
+        keywords: ['todos', 'tasks', 'list', 'panel', 'sidebar'],
+        shortcut: 'T',
+        iconName: 'list',
+        onSelect: () => {
+          setShowAnalytics(false);
+          setIsTodoPanelOpen((prev) => !prev);
+        },
+      });
 
       if (activeTask) {
         cmds.push({
@@ -1456,17 +1454,70 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     !isAudioMuted &&
     ((musicVolume > 0 && currentSong) || activeAmbientCount > 0);
 
-  const cycleDots = Array.from({ length: cycleSettings.sessionsPerCycle }, (_, i) => i < completedFocusInCycle);
+  const cycleDots = Array.from(
+    { length: cycleSettings.sessionsPerCycle },
+    (_, i) => i < completedFocusInCycle
+  );
+  const activeTodoCount = todosSnapshot.filter((t) => !t.completed).length;
 
   return (
     <>
       {/* Coffee Shop Full Screen View - Always visible */}
       <div className="fixed inset-0 z-0">
         <CoffeeMug>
-          {/* When timer is running - Centered layout */}
+          {/* ── RUNNING MODE — Distraction-free centered flex layout ── */}
           {timer.isRunning && (
-            <>
-              {/* Animated Coffee Brew Progress Cup - Top Right */}
+            <div className="relative z-20 h-full w-full flex flex-col items-center justify-center px-4 py-16">
+              {/* Top Center: Frosted Mode Bar + Active Task Pill */}
+              <div className="fixed top-4 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 max-w-[92vw]">
+                <ModeSelector
+                  selectedTime={initialTime}
+                  selectedKind={sessionKind}
+                  onSelectPreset={handlePresetSelect}
+                />
+
+                {sessionKind === 'focus' && activeTask && featureAccess.todoList && (
+                  <div
+                    className="flex items-center gap-2 max-w-md px-3.5 py-1.5 rounded-full bg-black/40 backdrop-blur-md border border-white/15 text-white shadow-lg"
+                    role="status"
+                    aria-label={`Focusing on ${activeTask.text}`}
+                  >
+                    <CircleDot className="w-3.5 h-3.5 text-amber-400 animate-pulse flex-shrink-0" />
+                    <span className="text-xs sm:text-sm font-medium truncate">
+                      {activeTask.text}
+                    </span>
+                    {((activeTask.minutesAccumulated ?? 0) > 0 ||
+                      (activeTask.timeEstimateMinutes ?? 0) > 0) && (
+                      <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 text-[11px] font-medium tabular-nums flex-shrink-0">
+                        <Hourglass className="w-3 h-3" />
+                        {formatMinutes(activeTask.minutesAccumulated ?? 0)}
+                        {(activeTask.timeEstimateMinutes ?? 0) > 0 &&
+                          ` / ${formatMinutes(activeTask.timeEstimateMinutes!)}`}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleCompleteActiveTask}
+                      className="p-1 rounded-full hover:bg-emerald-500/25 text-emerald-300 hover:text-emerald-200 transition-colors flex-shrink-0"
+                      title="Mark task complete"
+                      aria-label={`Mark "${activeTask.text}" complete`}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTaskId(null)}
+                      className="p-1 rounded-full hover:bg-white/15 text-white/65 hover:text-white transition-colors flex-shrink-0"
+                      title="Unpin active task"
+                      aria-label="Unpin active task"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Top Right: Live-Brewing Anime Progress Cup */}
               {showProgressCup && (
                 <div className="fixed top-4 right-4 z-20">
                   <CoffeeProgressCup
@@ -1478,441 +1529,309 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                 </div>
               )}
 
-              {/* Mode Selector + Cycle Dots + Active Task Banner - Top Center */}
-              <div className="absolute top-5 left-1/2 transform -translate-x-1/2 z-20 flex flex-col items-center gap-2.5 w-full max-w-md px-4">
-                <ModeSelector
-                  selectedTime={initialTime}
-                  selectedKind={sessionKind}
-                  onSelectPreset={handlePresetSelect}
-                />
-
-                {/* Pomodoro Cycle Progress Dots */}
-                <div
-                  className="flex items-center gap-2 px-3 py-1 rounded-full bg-black/35 backdrop-blur-sm text-white/90 text-xs"
-                  title={`Cycle progress: ${completedFocusInCycle} of ${cycleSettings.sessionsPerCycle} focus sessions before long break`}
-                >
-                  <div className="flex items-center gap-1.5" aria-hidden="true">
-                    {cycleDots.map((filled, idx) => (
-                      <span
-                        key={idx}
-                        className={`w-2 h-2 rounded-full transition-colors ${
-                          filled ? 'bg-amber-400 shadow-sm' : 'bg-white/35'
-                        }`}
-                      />
-                    ))}
-                  </div>
-                  <span className="tabular-nums font-medium">
-                    {completedFocusInCycle}/{cycleSettings.sessionsPerCycle}
-                  </span>
-                </div>
-
-                {/* Active Task Banner during Focus Session (Signed-In Feature) */}
-                {sessionKind === 'focus' && activeTask && featureAccess.todoList && (
-                  <div
-                    className="flex items-center gap-2.5 max-w-full px-4 py-2 rounded-full bg-black/55 backdrop-blur-md border border-white/25 text-white shadow-xl"
-                    role="status"
-                    aria-label={`Focusing on ${activeTask.text}`}
-                  >
-                    <CircleDot className="w-4 h-4 text-amber-400 animate-pulse flex-shrink-0" />
-                    <span className="text-sm font-medium truncate">{activeTask.text}</span>
-                    {((activeTask.minutesAccumulated ?? 0) > 0 ||
-                      (activeTask.timeEstimateMinutes ?? 0) > 0) && (
-                      <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/15 text-xs font-medium tabular-nums flex-shrink-0">
-                        <Hourglass className="w-3 h-3" />
-                        {formatMinutes(activeTask.minutesAccumulated ?? 0)}
-                        {(activeTask.timeEstimateMinutes ?? 0) > 0 &&
-                          ` / ${formatMinutes(activeTask.timeEstimateMinutes!)}`}
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={handleCompleteActiveTask}
-                      className="p-1 rounded-full hover:bg-green-500/30 text-green-300 hover:text-green-200 transition-colors flex-shrink-0"
-                      title="Mark task complete"
-                      aria-label={`Mark "${activeTask.text}" complete`}
-                    >
-                      <CheckCircle2 className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTaskId(null)}
-                      className="p-1 rounded-full hover:bg-white/20 text-white/75 hover:text-white transition-colors flex-shrink-0"
-                      title="Unpin active task"
-                      aria-label="Unpin active task"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Timer Display - Centered */}
-              <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 z-20">
+              {/* Center Hero: Clock + Controls + Mid-Session Chips + Quiet Cycle Dots */}
+              <div className="flex flex-col items-center gap-6 sm:gap-7">
                 <TimerDisplay
                   timeRemaining={timer.timeRemaining}
                   isComplete={timer.isComplete}
                   overlay={true}
                 />
-              </div>
 
-              {/* Timer Controls + Mid-Session Actions - Below Timer */}
-              <div
-                className="absolute top-1/2 left-1/2 transform -translate-x-1/2 z-20 flex flex-col items-center gap-3"
-                style={{ marginTop: '170px' }}
-              >
-                <TimerControls
-                  isRunning={timer.isRunning}
-                  isComplete={timer.isComplete}
-                  onStart={timer.start}
-                  onPause={timer.pause}
-                  onReset={handleReset}
-                  overlay={true}
-                  sessionId={timer.sessionId}
-                />
+                <div className="flex flex-col items-center gap-3">
+                  <TimerControls
+                    isRunning={timer.isRunning}
+                    isComplete={timer.isComplete}
+                    onStart={timer.start}
+                    onPause={timer.pause}
+                    onReset={handleReset}
+                    overlay={true}
+                    sessionId={timer.sessionId}
+                  />
 
-                {/* Mid-Session Quick Actions (+5m / Finish & Log) */}
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleExtendSession}
-                    className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-black/50 hover:bg-black/70 text-white text-xs font-medium border border-white/20 backdrop-blur-md transition-colors shadow-lg"
-                    title="Add 5 minutes (+)"
-                    aria-label="Add 5 minutes to timer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>5 min</span>
-                  </button>
-                  {canFinishEarly && (
+                  {/* Subtle Mid-Session Quick Actions (+5 min / Finish & log) */}
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={handleFinishEarly}
-                      className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-emerald-600/80 hover:bg-emerald-600 text-white text-xs font-medium border border-white/20 backdrop-blur-md transition-colors shadow-lg"
-                      title="Finish session now and log elapsed time"
-                      aria-label="Finish session early and log time"
+                      onClick={handleExtendSession}
+                      className="flex items-center gap-1 px-3 py-1 rounded-full bg-black/35 hover:bg-black/55 text-white/85 hover:text-white text-xs font-medium border border-white/15 backdrop-blur-md transition-colors"
+                      title="Add 5 minutes (+)"
+                      aria-label="Add 5 minutes to timer"
                     >
-                      <Check className="w-3.5 h-3.5" />
-                      <span>Finish &amp; log</span>
+                      <Plus className="w-3 h-3" />
+                      <span>5 min</span>
                     </button>
-                  )}
+                    {canFinishEarly && (
+                      <button
+                        type="button"
+                        onClick={handleFinishEarly}
+                        className="flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-600/75 hover:bg-emerald-600/95 text-white text-xs font-medium border border-white/15 backdrop-blur-md transition-colors"
+                        title="Finish session now and log elapsed time"
+                        aria-label="Finish session early and log time"
+                      >
+                        <Check className="w-3 h-3" />
+                        <span>Finish &amp; log</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Whisper-quiet Pomodoro Cycle Dots */}
+                <div
+                  className="flex items-center gap-1.5 opacity-80"
+                  title={`Cycle ${completedFocusInCycle} of ${cycleSettings.sessionsPerCycle} before long break`}
+                  aria-label={`Cycle ${completedFocusInCycle} of ${cycleSettings.sessionsPerCycle}`}
+                >
+                  {cycleDots.map((filled, idx) => (
+                    <span
+                      key={idx}
+                      className={`w-1.5 h-1.5 rounded-full transition-colors ${
+                        filled ? 'bg-amber-400' : 'bg-white/35'
+                      }`}
+                    />
+                  ))}
                 </div>
               </div>
 
-              {/* Subtle Now Playing Pill - Bottom Left */}
+              {/* Bottom Left: Subtle Now Playing Pill */}
               {showNowPlaying && (
-                <div className="fixed bottom-4 left-4 z-20 flex items-center gap-2 px-3.5 py-2 rounded-full bg-black/45 backdrop-blur-md border border-white/20 text-white/95 text-xs shadow-lg max-w-xs">
-                  <Music className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                <div className="fixed bottom-5 left-5 z-20 flex items-center gap-2 h-9 px-3.5 rounded-full bg-black/35 backdrop-blur-md border border-white/15 text-white/90 text-xs shadow-lg max-w-[60vw] sm:max-w-xs">
+                  <Music className="w-3.5 h-3.5 text-amber-300 flex-shrink-0" />
                   <span className="truncate font-medium">
                     {musicVolume > 0 && currentSong
                       ? currentSong.title || currentSong.filename
                       : 'Café Ambience'}
                   </span>
                   {musicVolume > 0 && activeAmbientCount > 0 && (
-                    <span className="text-white/70 flex-shrink-0">
-                      +{activeAmbientCount} ambience
+                    <span className="text-white/60 flex-shrink-0">
+                      +{activeAmbientCount}
                     </span>
                   )}
                 </div>
               )}
-            </>
+            </div>
           )}
 
-          {/* When timer is NOT running - Scrollable content layout */}
+          {/* ── IDLE MODE — Serene, scroll-free single-screen café workspace ── */}
           {!timer.isRunning && (
-            <div className="absolute inset-0 z-20 overflow-y-auto">
-              {/* Top-right Account & Cloud Sync Pill */}
-              <AccountMenu onOpenProfile={() => setIsProfileOpen(true)} />
-
-              {/* Readability vignette — darker at top/bottom, light in the middle so the timer hero keeps its vivid background */}
-              <div
-                className="pointer-events-none fixed inset-0 z-0"
-                style={{
-                  background:
-                    'linear-gradient(to bottom, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0.15) 35%, rgba(0,0,0,0.15) 55%, rgba(0,0,0,0.55) 100%)',
-                }}
-                aria-hidden="true"
-              />
-              <div className={`relative min-h-full flex flex-col items-center justify-center px-4 pb-8 ${user ? 'pt-16 sm:pt-10' : 'pt-8'}`}>
-                {/* Header */}
-                <div className="text-center mb-8">
-                  <h1 className="text-4xl md:text-5xl font-bold text-white mb-2 drop-shadow-lg" style={{ textShadow: '0 4px 20px rgba(0, 0, 0, 0.8)' }}>
-                    ☕ Caffeination
-                  </h1>
-                  <p className="text-white text-lg drop-shadow-md mb-4" style={{ textShadow: '0 2px 10px rgba(0, 0, 0, 0.7)' }}>
-                    {profile?.tagline
-                      ? profile.tagline
-                      : 'Stay focused in your workflow with a cup of coffee (or matcha), some lofi jazz, and some coffee shop vibes.'}
-                  </p>
-                  <div className="flex flex-col items-center gap-2.5">
-                    {featureAccess.streaks && featureAccess.dailyGoals ? (
+            <div className="relative z-20 h-full w-full flex flex-col">
+              {/* Quiet Unified Top Bar */}
+              <header className="fixed top-0 inset-x-0 z-30 flex items-center justify-between gap-3 px-4 sm:px-6 py-4 pointer-events-none">
+                {/* Left: Minimal Wordmark + Inline Streak/Goal (signed-in) */}
+                <div className="flex items-center gap-3 pointer-events-auto min-w-0">
+                  <span
+                    className="text-base sm:text-lg font-semibold tracking-tight text-white/95 truncate select-none"
+                    style={{ textShadow: '0 2px 12px rgba(0, 0, 0, 0.45)' }}
+                    title={profile?.tagline || 'Caffeination — Calm Café Focus Space'}
+                  >
+                    Caffeination
+                  </span>
+                  {featureAccess.streaks && featureAccess.dailyGoals && (
+                    <div className="hidden md:flex">
                       <DailyStatsBar />
-                    ) : (
-                      !authLoading &&
-                      isCloudConfigured && (
-                        <button
-                          type="button"
-                          onClick={() => setIsSignInOpen(true)}
-                          className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-black/45 hover:bg-black/60 backdrop-blur-md border border-white/25 text-white/95 text-xs font-medium shadow-lg transition-all focus:outline-none focus:ring-2 focus:ring-amber-400"
-                          aria-label="Sign in to unlock streaks, daily goals, and analytics"
-                        >
-                          <Sparkles className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
-                          <span>
-                            Free Mode ·{' '}
-                            <span className="underline decoration-amber-400/80 underline-offset-2 font-semibold">
-                              Sign in
-                            </span>{' '}
-                            for custom timers, tasks, streaks &amp; analytics
-                          </span>
-                        </button>
-                      )
-                    )}
-                    {/* Brew Drink Pill, Loyalty Punch Card Pill & Cycle Progress */}
-                    <div className="flex flex-wrap items-center justify-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setIsDrinkPickerOpen(true)}
-                        className="inline-flex items-center gap-1.5 pl-2 pr-3 py-1 rounded-full bg-black/45 hover:bg-black/60 backdrop-blur-md border border-white/25 text-white text-xs font-medium shadow-md transition-all focus:outline-none focus:ring-2 focus:ring-amber-400"
-                        title="Pick which anime café drink to brew during your focus session"
-                        aria-label={`Choose drink to brew. Currently ${effectiveDrink.name}`}
-                      >
-                        <AnimeDrinkIcon
-                          drinkId={effectiveDrink.id}
-                          size={22}
-                          steaming={false}
-                          sparkles={false}
-                        />
-                        <span>Brewing: {effectiveDrink.name}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setIsLoyaltyCardOpen(true)}
-                        className="inline-flex items-center gap-1.5 pl-2 pr-3 py-1 rounded-full bg-amber-950/65 hover:bg-amber-950/80 backdrop-blur-md border border-amber-300/40 text-amber-100 text-xs font-semibold shadow-md transition-all focus:outline-none focus:ring-2 focus:ring-amber-400"
-                        title={`Loyalty Card #${loyaltyState.completedCards + 1}: ${getCurrentCardStamps(loyaltyState)} of ${STAMPS_PER_CARD} stamps`}
-                        aria-label={`Open Loyalty Punch Card (${getCurrentCardStamps(loyaltyState)} of ${STAMPS_PER_CARD} stamps)`}
-                      >
-                        <AnimeStampIcon filled={true} size={18} />
-                        <span className="tabular-nums">
-                          {getCurrentCardStamps(loyaltyState)}/{STAMPS_PER_CARD} Stamps
-                        </span>
-                      </button>
-
-                      <div
-                        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/35 backdrop-blur-sm text-white/90 text-xs"
-                        title={`Long break after ${cycleSettings.sessionsPerCycle} focus sessions`}
-                      >
-                        <div className="flex items-center gap-1.5" aria-hidden="true">
-                          {cycleDots.map((filled, idx) => (
-                            <span
-                              key={idx}
-                              className={`w-2 h-2 rounded-full transition-colors ${
-                                filled ? 'bg-amber-400' : 'bg-white/35'
-                              }`}
-                            />
-                          ))}
-                        </div>
-                        <span className="font-medium tabular-nums">
-                          Cycle {completedFocusInCycle}/{cycleSettings.sessionsPerCycle}
-                        </span>
-                      </div>
                     </div>
-
-                    {/* Today's Café Tray mini preview */}
-                    {todayTray.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setIsLoyaltyCardOpen(true)}
-                        className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-black/40 hover:bg-black/55 backdrop-blur-md border border-white/15 text-white/90 text-[11px] font-medium shadow transition-all focus:outline-none focus:ring-2 focus:ring-amber-400"
-                        title="View Today's Café Tray on your Loyalty Card"
-                        aria-label={`Today's Café Tray: ${todayTray.length} cup${todayTray.length === 1 ? '' : 's'}`}
-                      >
-                        <span className="text-amber-200/90 font-semibold">Today&apos;s Tray</span>
-                        <span className="flex items-center -space-x-1">
-                          {todayTray.slice(-8).map((item) => (
-                            <span
-                              key={item.id}
-                              className="inline-flex items-center justify-center rounded-full bg-white/10 p-0.5"
-                            >
-                              <AnimeDrinkIcon
-                                drinkId={item.drinkId}
-                                size={22}
-                                spilled={item.spilled}
-                                steaming={false}
-                                sparkles={false}
-                              />
-                            </span>
-                          ))}
-                        </span>
-                        {todayTray.length > 8 && (
-                          <span className="text-white/75 tabular-nums">
-                            +{todayTray.length - 8}
-                          </span>
-                        )}
-                      </button>
-                    )}
-                  </div>
+                  )}
                 </div>
 
-                {/* Content Container with semi-transparent background */}
-                <div className="w-full max-w-4xl">
-                  {/* Timer Display */}
-                  <div className="mb-6">
-                    <TimerDisplay
-                      timeRemaining={timer.timeRemaining}
-                      isComplete={timer.isComplete}
-                      overlay={true}
+                {/* Right: Compact Smoked-Glass Status Chips (Brew, Stamps, Profile/Sign In) */}
+                <div className="flex items-center gap-2 pointer-events-auto">
+                  <button
+                    type="button"
+                    onClick={() => setIsDrinkPickerOpen(true)}
+                    className="inline-flex items-center gap-1.5 h-9 pl-2 pr-2.5 sm:pr-3 rounded-full bg-black/35 hover:bg-black/50 backdrop-blur-md border border-white/15 text-white text-xs font-medium shadow-md transition-all focus:outline-none focus:ring-2 focus:ring-amber-400/70"
+                    title={`Brewing: ${effectiveDrink.name} — Click to change drink`}
+                    aria-label={`Choose drink to brew. Currently ${effectiveDrink.name}`}
+                  >
+                    <AnimeDrinkIcon
+                      drinkId={effectiveDrink.id}
+                      size={22}
+                      steaming={false}
+                      sparkles={false}
                     />
-                  </div>
+                    <span className="hidden sm:inline max-w-[120px] truncate">
+                      {effectiveDrink.name}
+                    </span>
+                  </button>
 
-                  {/* Timer Controls */}
-                  <div className="mb-4">
-                    <TimerControls
-                      isRunning={timer.isRunning}
-                      isComplete={timer.isComplete}
-                      onStart={timer.start}
-                      onPause={timer.pause}
-                      onReset={handleReset}
-                      overlay={true}
-                      sessionId={timer.sessionId}
-                    />
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsLoyaltyCardOpen(true)}
+                    className="relative inline-flex items-center gap-1.5 h-9 pl-2 pr-3 rounded-full bg-black/35 hover:bg-black/50 backdrop-blur-md border border-white/15 text-amber-200 text-xs font-medium shadow-md transition-all focus:outline-none focus:ring-2 focus:ring-amber-400/70"
+                    title={`Loyalty Card #${loyaltyState.completedCards + 1}: ${getCurrentCardStamps(loyaltyState)}/${STAMPS_PER_CARD} stamps${todayTray.length > 0 ? ` · ${todayTray.length} on Today's Tray` : ''}`}
+                    aria-label={`Open Loyalty Punch Card (${getCurrentCardStamps(loyaltyState)} of ${STAMPS_PER_CARD} stamps)`}
+                  >
+                    <AnimeStampIcon filled={true} size={17} />
+                    <span className="tabular-nums">
+                      {getCurrentCardStamps(loyaltyState)}/{STAMPS_PER_CARD}
+                    </span>
+                    {todayTray.length > 0 && (
+                      <span
+                        className="w-1.5 h-1.5 rounded-full bg-amber-400"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
 
-                  {/* Paused mid-session actions */}
+                  {user ? (
+                    <AccountMenu inline={true} onOpenProfile={() => setIsProfileOpen(true)} />
+                  ) : (
+                    !authLoading &&
+                    isCloudConfigured && (
+                      <button
+                        type="button"
+                        onClick={() => setIsSignInOpen(true)}
+                        className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-black/35 hover:bg-black/50 backdrop-blur-md border border-white/15 text-white/90 hover:text-white text-xs font-medium shadow-md transition-all focus:outline-none focus:ring-2 focus:ring-amber-400/70"
+                        aria-label="Open sign in dialog"
+                      >
+                        <LogIn className="w-3.5 h-3.5 text-amber-300" />
+                        <span>Sign in</span>
+                      </button>
+                    )
+                  )}
+                </div>
+              </header>
+
+              {/* Centered Single-Screen Workspace */}
+              <main className="flex-1 flex flex-col items-center justify-center px-4 pt-16 pb-20 gap-6 sm:gap-7">
+                {/* Frosted Segmented Mode & Preset Bar */}
+                <TimerPresets
+                  selectedTime={initialTime}
+                  selectedKind={sessionKind}
+                  onSelectPreset={handlePresetSelect}
+                  onSetCustomTime={handleCustomTimeSet}
+                  customTime={customTime}
+                  customTimeLocked={!featureAccess.customTime}
+                  onRequestSignIn={() => setIsSignInOpen(true)}
+                />
+
+                {/* Hero Clock */}
+                <TimerDisplay
+                  timeRemaining={timer.timeRemaining}
+                  isComplete={timer.isComplete}
+                  overlay={true}
+                />
+
+                {/* Primary Controls + Paused Mid-Session Actions */}
+                <div className="flex flex-col items-center gap-3">
+                  <TimerControls
+                    isRunning={timer.isRunning}
+                    isComplete={timer.isComplete}
+                    onStart={timer.start}
+                    onPause={timer.pause}
+                    onReset={handleReset}
+                    overlay={true}
+                    sessionId={timer.sessionId}
+                  />
+
                   {canFinishEarly && (
-                    <div className="flex justify-center gap-2 mb-6">
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={handleExtendSession}
-                        className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-black/50 hover:bg-black/70 text-white text-xs font-medium border border-white/25 backdrop-blur-sm transition-colors"
+                        className="flex items-center gap-1 px-3 py-1 rounded-full bg-black/35 hover:bg-black/55 text-white/90 text-xs font-medium border border-white/15 backdrop-blur-md transition-colors"
                       >
-                        <Plus className="w-3.5 h-3.5" />
+                        <Plus className="w-3 h-3" />
                         <span>+5 min</span>
                       </button>
                       <button
                         type="button"
                         onClick={handleFinishEarly}
-                        className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-emerald-600/85 hover:bg-emerald-600 text-white text-xs font-medium border border-white/25 backdrop-blur-sm transition-colors"
+                        className="flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-600/80 hover:bg-emerald-600 text-white text-xs font-medium border border-white/15 backdrop-blur-md transition-colors"
                       >
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Finish &amp; log ({Math.max(1, Math.round(elapsedSeconds / 60))}m)</span>
+                        <Check className="w-3 h-3" />
+                        <span>
+                          Finish &amp; log ({Math.max(1, Math.round(elapsedSeconds / 60))}m)
+                        </span>
                       </button>
                     </div>
                   )}
+                </div>
 
-                  {/* Timer Presets */}
-                  <div className="mb-8">
-                    <TimerPresets
-                      selectedTime={initialTime}
-                      selectedKind={sessionKind}
-                      onSelectPreset={handlePresetSelect}
-                      onSetCustomTime={handleCustomTimeSet}
-                      customTime={customTime}
-                      customTimeLocked={!featureAccess.customTime}
-                      onRequestSignIn={() => setIsSignInOpen(true)}
-                    />
-                  </div>
-
-                  {/* Todo List — active for signed-in users, visibly grayed out & locked for guests */}
-                  <div className="relative mb-8 rounded-2xl bg-white/15 dark:bg-gray-900/40 backdrop-blur-md ring-1 ring-white/20 shadow-2xl p-5 md:p-6 overflow-hidden">
-                    <div
-                      className={
-                        featureAccess.todoList
-                          ? ''
-                          : 'grayscale opacity-40 pointer-events-none select-none'
-                      }
-                      aria-hidden={!featureAccess.todoList}
-                    >
-                      <TodoList
-                        isTimerRunning={timer.isRunning}
-                        sessionId={timer.sessionId}
-                        isTimerActive={timer.isRunning}
-                        activeTaskId={featureAccess.todoList ? activeTaskId : null}
-                        onStartTask={handleStartTask}
-                        onClearActiveTask={() => setActiveTaskId(null)}
-                      />
-                    </div>
-                    {!featureAccess.todoList && isCloudConfigured && (
+                {/* Single-Line Focus Task Pill (opens slide-over drawer; muted lock chip for guests) */}
+                {featureAccess.todoList ? (
+                  activeTask ? (
+                    <div className="inline-flex items-center gap-2 max-w-[90vw] sm:max-w-md h-10 pl-3.5 pr-2 rounded-full bg-black/35 backdrop-blur-md border border-white/15 text-white shadow-lg">
+                      <CircleDot className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
                       <button
                         type="button"
-                        onClick={() => setIsSignInOpen(true)}
-                        className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-gray-950/35 hover:bg-gray-950/45 backdrop-blur-[1.5px] transition-colors text-white px-4 text-center focus:outline-none focus:ring-2 focus:ring-inset focus:ring-amber-400"
-                        aria-label="Sign in to unlock Todo List and task tracking"
+                        onClick={() => setIsTodoPanelOpen(true)}
+                        className="text-xs sm:text-sm font-medium truncate hover:text-amber-200 transition-colors text-left"
+                        title="Open tasks drawer (T)"
                       >
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/60 border border-white/20 text-xs font-semibold text-amber-300 shadow">
-                          <Lock className="w-3.5 h-3.5" />
-                          <span>Sign in to unlock</span>
-                        </span>
-                        <span className="text-base font-bold drop-shadow">
-                          Todo List &amp; Task Tracking
-                        </span>
-                        <span className="text-xs text-white/85 max-w-sm">
-                          Organize tasks, set focus estimates, and pin your active task while
-                          working.
-                        </span>
+                        {activeTask.text}
                       </button>
-                    )}
-                  </div>
+                      <button
+                        type="button"
+                        onClick={handleCompleteActiveTask}
+                        className="p-1 rounded-full hover:bg-emerald-500/25 text-emerald-300 hover:text-emerald-200 transition-colors flex-shrink-0"
+                        title="Mark task complete"
+                        aria-label={`Mark "${activeTask.text}" complete`}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTaskId(null)}
+                        className="p-1 rounded-full hover:bg-white/15 text-white/60 hover:text-white transition-colors flex-shrink-0"
+                        title="Unpin active task"
+                        aria-label="Unpin active task"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setIsTodoPanelOpen(true)}
+                      className="inline-flex items-center gap-2 h-10 px-4 rounded-full bg-black/30 hover:bg-black/45 backdrop-blur-md border border-white/15 text-white/80 hover:text-white text-xs sm:text-sm font-medium shadow-md transition-all focus:outline-none focus:ring-2 focus:ring-amber-400/70"
+                      aria-label="Open focus tasks drawer"
+                      title="Manage tasks (T)"
+                    >
+                      <ListTodo className="w-4 h-4 text-amber-300/90" />
+                      <span>What are you focusing on?</span>
+                      {activeTodoCount > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-white/15 text-[11px] font-semibold text-white/90 tabular-nums">
+                          {activeTodoCount}
+                        </span>
+                      )}
+                    </button>
+                  )
+                ) : (
+                  isCloudConfigured && (
+                    <button
+                      type="button"
+                      onClick={() => setIsSignInOpen(true)}
+                      className="inline-flex items-center gap-2 h-9 px-3.5 rounded-full bg-black/25 hover:bg-black/40 backdrop-blur-md border border-white/10 text-white/45 hover:text-white/75 text-xs font-medium transition-all focus:outline-none focus:ring-2 focus:ring-amber-400/60"
+                      aria-label="Sign in to unlock Todo List and task tracking"
+                      title="Sign in to organize focus tasks"
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>Focus tasks · Sign in</span>
+                    </button>
+                  )
+                )}
 
-                  {/* Search, Settings, Analytics (signed-in), Sign In (guest), and Shortcuts Buttons */}
-                  <div className="flex flex-wrap justify-center gap-3 pb-8">
-                    <button
-                      onClick={() => setIsCommandPaletteOpen(true)}
-                      className="flex items-center gap-2 px-4 py-2 bg-white/90 hover:bg-white text-gray-900 rounded-lg transition-colors duration-200 shadow-lg backdrop-blur-sm focus:outline-none focus:ring-2 focus:ring-white/50"
-                      aria-label="Open command search"
-                      title="Spotlight search (⌘K / Ctrl+K)"
-                    >
-                      <Search className="w-5 h-5" />
-                      <span>Search</span>
-                      <kbd className="ml-0.5 px-1.5 py-0.5 text-[11px] font-mono font-semibold bg-gray-200/80 text-gray-700 rounded">
-                        ⌘K
-                      </kbd>
-                    </button>
-                    <button
-                      onClick={() => setIsSettingsOpen(true)}
-                      className="flex items-center gap-2 px-4 py-2 bg-white/90 hover:bg-white text-gray-900 rounded-lg transition-colors duration-200 shadow-lg backdrop-blur-sm focus:outline-none focus:ring-2 focus:ring-white/50"
-                      aria-label="Open settings"
-                    >
-                      <Settings className="w-5 h-5" />
-                      <span>Settings</span>
-                    </button>
-                    {featureAccess.analytics && (
-                      <button
-                        onClick={() => setShowAnalytics(true)}
-                        className="flex items-center gap-2 px-4 py-2 bg-white/90 hover:bg-white text-gray-900 rounded-lg transition-colors duration-200 shadow-lg backdrop-blur-sm focus:outline-none focus:ring-2 focus:ring-white/50"
-                        aria-label="View Analytics"
-                      >
-                        <BarChart3 className="w-5 h-5" />
-                        <span>Analytics</span>
-                      </button>
-                    )}
-                    {!authLoading && !user && isCloudConfigured && (
-                      <button
-                        onClick={() => setIsSignInOpen(true)}
-                        className="flex items-center gap-2 px-4 py-2 bg-amber-500/95 hover:bg-amber-500 text-white font-medium rounded-lg transition-colors duration-200 shadow-lg backdrop-blur-sm focus:outline-none focus:ring-2 focus:ring-amber-300"
-                        aria-label="Open sign in dialog"
-                      >
-                        <LogIn className="w-5 h-5" />
-                        <span>Sign In</span>
-                      </button>
-                    )}
-                    <button
-                      onClick={() => setIsShortcutsOpen(true)}
-                      className="flex items-center gap-2 px-4 py-2 bg-white/90 hover:bg-white text-gray-900 rounded-lg transition-colors duration-200 shadow-lg backdrop-blur-sm focus:outline-none focus:ring-2 focus:ring-white/50"
-                      aria-label="Keyboard shortcuts"
-                      title="Keyboard shortcuts (?)"
-                    >
-                      <Keyboard className="w-5 h-5" />
-                      <span>Shortcuts</span>
-                    </button>
-                  </div>
+                {/* Whisper-quiet Pomodoro Cycle Dots */}
+                <div
+                  className="flex items-center gap-1.5 opacity-75"
+                  title={`Cycle ${completedFocusInCycle} of ${cycleSettings.sessionsPerCycle} focus sessions before long break`}
+                  aria-label={`Cycle ${completedFocusInCycle} of ${cycleSettings.sessionsPerCycle}`}
+                >
+                  {cycleDots.map((filled, idx) => (
+                    <span
+                      key={idx}
+                      className={`w-1.5 h-1.5 rounded-full transition-colors ${
+                        filled ? 'bg-amber-400' : 'bg-white/35'
+                      }`}
+                    />
+                  ))}
                 </div>
-              </div>
+              </main>
             </div>
           )}
-
         </CoffeeMug>
-        
-        {/* Todo List Panel - accessible during timer for signed-in users */}
-        {timer.isRunning && featureAccess.todoList && (
+
+        {/* Slide-Over Focus Tasks Drawer — accessible in both idle and running modes for signed-in users */}
+        {featureAccess.todoList && (
           <TodoListPanel
             isTimerRunning={timer.isRunning}
             sessionId={timer.sessionId}
@@ -1922,31 +1841,49 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
             onClearActiveTask={() => setActiveTaskId(null)}
             isOpen={isTodoPanelOpen}
             onOpenChange={setIsTodoPanelOpen}
+            showFloatingToggle={timer.isRunning}
           />
         )}
 
-        {/* Floating search, shortcuts & settings controls in full-screen running mode */}
-        {timer.isRunning && (
-          <>
+        {/* Single Unified Minimal Floating Utility Dock (Bottom-Right) */}
+        <div
+          className="fixed bottom-5 right-5 z-30 flex items-center gap-1 p-1 rounded-full bg-black/35 backdrop-blur-md border border-white/15 shadow-xl"
+          role="toolbar"
+          aria-label="Workspace tools"
+        >
+          <button
+            type="button"
+            onClick={() => setIsCommandPaletteOpen(true)}
+            className="flex items-center gap-1.5 h-9 px-3 rounded-full text-white/85 hover:text-white hover:bg-white/10 transition-colors focus:outline-none focus:ring-2 focus:ring-amber-400/70"
+            aria-label="Open command search"
+            title="Command search (⌘K / Ctrl+K)"
+          >
+            <Search className="w-4 h-4" />
+            <kbd className="hidden sm:inline text-[10px] font-mono text-white/60">⌘K</kbd>
+          </button>
+
+          {featureAccess.analytics && (
             <button
-              onClick={() => setIsCommandPaletteOpen(true)}
-              className="fixed bottom-4 right-36 z-20 p-3 rounded-full bg-black/20 backdrop-blur-md hover:bg-black/30 text-white border border-white/20 focus:outline-none focus:ring-2 focus:ring-white/50 transition-all duration-200 shadow-lg hover:scale-110"
-              aria-label="Open command search"
-              title="Spotlight search (⌘K / Ctrl+K)"
+              type="button"
+              onClick={() => setShowAnalytics(true)}
+              className="flex items-center justify-center w-9 h-9 rounded-full text-white/85 hover:text-white hover:bg-white/10 transition-colors focus:outline-none focus:ring-2 focus:ring-amber-400/70"
+              aria-label="View Analytics"
+              title="Focus Analytics"
             >
-              <Search className="w-6 h-6" />
+              <BarChart3 className="w-4 h-4" />
             </button>
-            <button
-              onClick={() => setIsShortcutsOpen(true)}
-              className="fixed bottom-4 right-20 z-20 p-3 rounded-full bg-black/20 backdrop-blur-md hover:bg-black/30 text-white border border-white/20 focus:outline-none focus:ring-2 focus:ring-white/50 transition-all duration-200 shadow-lg hover:scale-110"
-              aria-label="Keyboard shortcuts"
-              title="Keyboard shortcuts (?)"
-            >
-              <Keyboard className="w-6 h-6" />
-            </button>
-            <SettingsButton onClick={() => setIsSettingsOpen(true)} overlay={true} />
-          </>
-        )}
+          )}
+
+          <button
+            type="button"
+            onClick={() => setIsSettingsOpen(true)}
+            className="flex items-center justify-center w-9 h-9 rounded-full text-white/85 hover:text-white hover:bg-white/10 transition-colors focus:outline-none focus:ring-2 focus:ring-amber-400/70"
+            aria-label="Open settings"
+            title="Settings (S)"
+          >
+            <Settings className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
       {/* Settings Panel */}

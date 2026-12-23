@@ -87,8 +87,15 @@ export const CoffeeMug: React.FC<CoffeeMugProps> = ({ children }) => {
           (e.target as HTMLImageElement).style.display = 'none';
         }}
       />
-      {/* Stronger gradient overlay for better text readability */}
-      <div className="absolute inset-0 bg-gradient-to-b from-black/30 via-black/20 to-black/40 pointer-events-none" />
+      {/* Single calibrated atmospheric scrim — keeps café art vivid while keeping central typography crisp */}
+      <div
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          background:
+            'radial-gradient(ellipse at center, rgba(0, 0, 0, 0.34) 0%, rgba(0, 0, 0, 0.16) 58%, rgba(0, 0, 0, 0.44) 100%)',
+        }}
+        aria-hidden="true"
+      />
 
       {/* Optional subtle Time-of-Day Ambient Lighting Tint */}
       {ambientLighting && (
