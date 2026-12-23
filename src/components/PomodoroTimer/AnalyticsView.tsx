@@ -27,6 +27,8 @@ import {
   ArrowLeft,
   BarChart3,
   Calendar,
+  Check,
+  ClipboardCopy,
   Clock,
   CheckCircle2,
   Coffee,
@@ -39,6 +41,7 @@ import {
 } from 'lucide-react';
 import { resolveCoffeeShopBackgroundUrl } from './CoffeeMug';
 import { downloadSessionsCsv } from '../../utils/dataPortabilityUtils';
+import { copyStandupToClipboard } from '../../utils/standupUtils';
 
 type ViewType = 'sessions' | 'task' | 'day' | 'week' | 'month';
 
@@ -68,6 +71,15 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onBack }) => {
   const [streak, setStreak] = useState<StreakData>(() => getStreakData());
   const [dailyGoalMinutes, setDailyGoalMinutes] = useState<number>(() => getDailyGoalMinutes());
   const [imagePath, setImagePath] = useState<string>(resolveCoffeeShopBackgroundUrl);
+  const [standupCopied, setStandupCopied] = useState<boolean>(false);
+
+  const handleCopyStandup = async () => {
+    const res = await copyStandupToClipboard();
+    if (res.copied) {
+      setStandupCopied(true);
+      setTimeout(() => setStandupCopied(false), 2200);
+    }
+  };
 
   const refreshData = useCallback(() => {
     const goalMins = getDailyGoalMinutes();
@@ -539,16 +551,29 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onBack }) => {
               <span>Back to Timer</span>
             </button>
 
-            <button
-              type="button"
-              onClick={downloadSessionsCsv}
-              className="flex items-center gap-2 text-white hover:text-white/90 transition-colors drop-shadow-lg backdrop-blur-sm bg-black/40 hover:bg-black/55 px-4 py-2 rounded-lg border border-white/30 text-sm font-medium"
-              style={{ textShadow: '0 2px 8px rgba(0, 0, 0, 0.7)' }}
-              aria-label="Export sessions as CSV"
-            >
-              <Download className="w-4 h-4" />
-              <span>Export CSV</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCopyStandup}
+                className="flex items-center gap-2 text-white hover:text-white/90 transition-colors drop-shadow-lg backdrop-blur-sm bg-amber-500/85 hover:bg-amber-500 px-4 py-2 rounded-lg border border-amber-300/40 text-sm font-medium"
+                style={{ textShadow: '0 1px 6px rgba(0, 0, 0, 0.4)' }}
+                aria-label="Copy daily standup summary as Markdown"
+              >
+                {standupCopied ? <Check className="w-4 h-4" /> : <ClipboardCopy className="w-4 h-4" />}
+                <span>{standupCopied ? 'Standup Copied!' : 'Copy Standup'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={downloadSessionsCsv}
+                className="flex items-center gap-2 text-white hover:text-white/90 transition-colors drop-shadow-lg backdrop-blur-sm bg-black/40 hover:bg-black/55 px-4 py-2 rounded-lg border border-white/30 text-sm font-medium"
+                style={{ textShadow: '0 2px 8px rgba(0, 0, 0, 0.7)' }}
+                aria-label="Export sessions as CSV"
+              >
+                <Download className="w-4 h-4" />
+                <span>Export CSV</span>
+              </button>
+            </div>
           </div>
 
           <div className="flex items-center gap-3 mb-1">

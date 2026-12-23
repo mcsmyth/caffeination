@@ -43,12 +43,14 @@ import {
   PaletteCommand,
   RankedCommand,
 } from '../../utils/commandPaletteUtils';
+import { parseDurationQuery, parseTaskQuickInput } from '../../utils/taskTextUtils';
 
 interface CommandPaletteProps {
   isOpen: boolean;
   onClose: () => void;
   commands: PaletteCommand[];
   onQuickAddTask?: (text: string) => void;
+  onStartDuration?: (minutes: number) => void;
 }
 
 const renderCommandIcon = (iconName: PaletteCommand['iconName']) => {
@@ -160,6 +162,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onClose,
   commands,
   onQuickAddTask,
+  onStartDuration,
 }) => {
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -181,24 +184,48 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const rankedResults: RankedCommand[] = useMemo(() => {
     const base = filterAndRankCommands(commands, query);
     const trimmed = query.trim();
+    const extraTop: RankedCommand[] = [];
 
-    if (trimmed.length > 0 && onQuickAddTask) {
+    // Instant duration shortcut (e.g. "45m", "50 min", "1h 30m")
+    const parsedMins = onStartDuration ? parseDurationQuery(trimmed) : null;
+    if (parsedMins !== null && onStartDuration) {
+      extraTop.push({
+        command: {
+          id: `__start_duration_${parsedMins}__`,
+          title: `Start ${parsedMins}m Focus Session`,
+          subtitle: 'Set focus timer and start brewing immediately',
+          category: 'Timer',
+          iconName: 'play',
+          badge: `${parsedMins}m`,
+          onSelect: () => onStartDuration(parsedMins),
+        },
+        score: 1000,
+        titleMatchIndices: [],
+      });
+    }
+
+    if (trimmed.length > 0 && onQuickAddTask && parsedMins === null) {
+      const parsedTask = parseTaskQuickInput(trimmed);
       const quickAddCommand: PaletteCommand = {
         id: '__quick_add_task__',
-        title: `Add task "${trimmed}"`,
-        subtitle: 'Create a new task in your Todo List',
+        title: `Add task "${parsedTask.text || trimmed}"`,
+        subtitle: parsedTask.estimateMinutes
+          ? `Add to Tasks with ${parsedTask.estimateMinutes}m estimate`
+          : 'Add to Tasks (append e.g. "30m" or "#pr" for estimate/tag)',
         category: 'Tasks',
         iconName: 'plus',
+        badge: parsedTask.estimateMinutes ? `${parsedTask.estimateMinutes}m` : undefined,
         onSelect: () => onQuickAddTask(trimmed),
       };
       return [
+        ...extraTop,
         ...base,
         { command: quickAddCommand, score: 1, titleMatchIndices: [] },
       ];
     }
 
-    return base;
-  }, [commands, query, onQuickAddTask]);
+    return [...extraTop, ...base];
+  }, [commands, query, onQuickAddTask, onStartDuration]);
 
   // Reset active highlight when results change
   useEffect(() => {

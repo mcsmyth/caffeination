@@ -5,9 +5,17 @@ interface TimerDisplayProps {
   timeRemaining: number;
   isComplete: boolean;
   overlay?: boolean;
+  endsAtLabel?: string;
+  isPaused?: boolean;
 }
 
-export const TimerDisplay: React.FC<TimerDisplayProps> = ({ timeRemaining, isComplete, overlay = false }) => {
+export const TimerDisplay: React.FC<TimerDisplayProps> = ({
+  timeRemaining,
+  isComplete,
+  overlay = false,
+  endsAtLabel,
+  isPaused = false,
+}) => {
   return (
     <div className="text-center select-none">
       <div
@@ -20,9 +28,11 @@ export const TimerDisplay: React.FC<TimerDisplayProps> = ({ timeRemaining, isCom
             ? overlay
               ? 'text-amber-200'
               : 'text-amber-600 dark:text-amber-400'
-            : overlay
-              ? 'text-white'
-              : 'text-gray-800 dark:text-gray-200'
+            : isPaused && overlay
+              ? 'text-white/80'
+              : overlay
+                ? 'text-white'
+                : 'text-gray-800 dark:text-gray-200'
         }`}
         style={
           overlay && !isComplete
@@ -39,7 +49,7 @@ export const TimerDisplay: React.FC<TimerDisplayProps> = ({ timeRemaining, isCom
       >
         {formatTime(timeRemaining)}
       </div>
-      {isComplete && (
+      {isComplete ? (
         <p
           className={`mt-3 text-sm sm:text-base font-medium tracking-wide uppercase ${
             overlay ? 'text-amber-200/90' : 'text-amber-600 dark:text-amber-400'
@@ -48,6 +58,19 @@ export const TimerDisplay: React.FC<TimerDisplayProps> = ({ timeRemaining, isCom
         >
           Session complete
         </p>
+      ) : (
+        (isPaused || endsAtLabel) && (
+          <p
+            className={`mt-3 text-xs sm:text-sm font-medium tracking-wide tabular-nums ${
+              overlay ? 'text-white/65' : 'text-gray-500 dark:text-gray-400'
+            }`}
+            style={overlay ? { textShadow: '0 1px 10px rgba(0, 0, 0, 0.55)' } : undefined}
+          >
+            {isPaused ? 'Paused' : ''}
+            {isPaused && endsAtLabel ? ' · ' : ''}
+            {endsAtLabel ? `Ends at ${endsAtLabel}` : ''}
+          </p>
+        )
       )}
     </div>
   );

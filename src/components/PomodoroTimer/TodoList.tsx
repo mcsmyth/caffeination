@@ -13,13 +13,15 @@ import {
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
-import { 
-  TodoItem, 
-  loadTodos, 
-  saveTodos, 
+import {
+  TodoItem,
+  loadTodos,
+  saveTodos,
   createTodo,
-  reorderTodos
+  reorderTodos,
+  formatMinutes,
 } from '../../utils/todoUtils';
+import { extractTaskTags, formatEndsAtTime } from '../../utils/taskTextUtils';
 import { TodoInput } from './TodoInput';
 import { TodoItem as TodoItemComponent } from './TodoItem';
 import { CheckSquare, ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
@@ -51,6 +53,7 @@ export const TodoList: React.FC<TodoListProps> = ({
   });
   const [sessionStartTime, setSessionStartTime] = useState<number>(Date.now());
   const [isCompletedExpanded, setIsCompletedExpanded] = useState<boolean>(true);
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
   
   // Use refs to track if we're updating from an event to prevent save loops
   const isUpdatingFromEvent = useRef<boolean>(false);
@@ -256,42 +259,95 @@ export const TodoList: React.FC<TodoListProps> = ({
     return { active, completed };
   };
 
-  const { active: activeTodos, completed: completedTodos } = separateTodos(todos);
-  const totalActiveCount = todos.filter(t => !t.completed).length;
-  const totalCompletedCount = todos.filter(t => t.completed).length;
+  const { active: allActiveTodos, completed: completedTodos } = separateTodos(todos);
+
+  // Extract unique #tags across active tasks so filter strip only appears when tags are used
+  const availableTags = Array.from(
+    new Set(allActiveTodos.flatMap((t) => extractTaskTags(t.text)))
+  );
+  const effectiveTag = selectedTag && availableTags.includes(selectedTag) ? selectedTag : null;
+  const activeTodos = effectiveTag
+    ? allActiveTodos.filter((t) => extractTaskTags(t.text).includes(effectiveTag))
+    : allActiveTodos;
+
+  const totalActiveCount = allActiveTodos.length;
+
+  const remainingEstimateMinutes = activeTodos.reduce((sum, t) => {
+    if (!t.timeEstimateMinutes) return sum;
+    return sum + Math.max(0, t.timeEstimateMinutes - (t.minutesAccumulated ?? 0));
+  }, 0);
+  const estDoneLabel =
+    remainingEstimateMinutes > 0 ? formatEndsAtTime(remainingEstimateMinutes * 60) : '';
 
   return (
     <div className="w-full">
       {/* Header */}
-      <div className="flex items-center gap-2 mb-4">
-        <CheckSquare className="w-5 h-5 text-white drop-shadow-md" style={{ textShadow: '0 2px 8px rgba(0, 0, 0, 0.7)' }} />
-        <h2 className="text-xl font-semibold text-white drop-shadow-lg" style={{ textShadow: '0 2px 10px rgba(0, 0, 0, 0.8)' }}>
-          Todo List
-        </h2>
+      <div className="flex flex-wrap items-baseline gap-2 mb-3">
+        <div className="flex items-center gap-2">
+          <CheckSquare className="w-5 h-5 text-amber-400 drop-shadow-md" />
+          <h2 className="text-lg font-semibold text-white tracking-tight">
+            Tasks
+          </h2>
+        </div>
         {todos.length > 0 && (
-          <span className="ml-auto text-sm text-white/90 drop-shadow-md" style={{ textShadow: '0 2px 8px rgba(0, 0, 0, 0.7)' }}>
+          <span className="ml-auto text-xs text-white/75 tabular-nums">
             {totalActiveCount} active
-            {totalCompletedCount > 0 && ` • ${totalCompletedCount} completed`}
+            {remainingEstimateMinutes > 0 &&
+              ` · ${formatMinutes(remainingEstimateMinutes)} left${estDoneLabel ? ` (done ~${estDoneLabel})` : ''}`}
           </span>
         )}
       </div>
 
       {/* Todo Input */}
-      <div className="mb-4">
-        <TodoInput 
-          onAddTodo={handleAddTodo} 
-          disabled={false} 
+      <div className="mb-3">
+        <TodoInput
+          onAddTodo={handleAddTodo}
+          disabled={false}
         />
       </div>
 
+      {/* Lightweight #tag filter bar — only appears when active tasks use #tags */}
+      {availableTags.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 mb-3" role="group" aria-label="Filter tasks by tag">
+          <button
+            type="button"
+            onClick={() => setSelectedTag(null)}
+            className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
+              effectiveTag === null
+                ? 'bg-amber-500 text-white'
+                : 'bg-white/10 text-white/75 hover:bg-white/20 hover:text-white'
+            }`}
+          >
+            All ({totalActiveCount})
+          </button>
+          {availableTags.map((tag) => {
+            const active = effectiveTag === tag;
+            return (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => setSelectedTag(active ? null : tag)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
+                  active
+                    ? 'bg-amber-500 text-white'
+                    : 'bg-white/10 text-white/75 hover:bg-white/20 hover:text-white'
+                }`}
+              >
+                {tag}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Todo List */}
       {todos.length === 0 ? (
-        <div className="text-center py-8 text-white/90 drop-shadow-md" style={{ textShadow: '0 2px 8px rgba(0, 0, 0, 0.7)' }}>
-          <CheckSquare className="w-12 h-12 mx-auto mb-2 opacity-70" />
-          <p>No tasks yet. Add a task above to get started!</p>
+        <div className="text-center py-8 text-white/75 text-sm">
+          <CheckSquare className="w-10 h-10 mx-auto mb-2 opacity-60" />
+          <p>No tasks yet. Add one above or press Q anytime to park a thought.</p>
         </div>
       ) : (
-        <div className="border border-white/30 rounded-lg bg-white/90 dark:bg-gray-800/90 backdrop-blur-sm shadow-lg">
+        <div className="border border-white/15 rounded-xl bg-white/95 dark:bg-[#1c1c1e]/95 backdrop-blur-sm shadow-lg">
           <div className="p-3 space-y-3">
             {/* Active Tasks */}
             {activeTodos.length > 0 && (
@@ -304,7 +360,7 @@ export const TodoList: React.FC<TodoListProps> = ({
                   items={activeTodos.map((t) => t.id)}
                   strategy={verticalListSortingStrategy}
                 >
-                  <div className="max-h-64 md:max-h-80 overflow-y-auto space-y-1">
+                  <div className="max-h-72 md:max-h-80 overflow-y-auto space-y-1">
                     {activeTodos.map((todo) => (
                       <TodoItemComponent
                         key={todo.id}
@@ -315,6 +371,7 @@ export const TodoList: React.FC<TodoListProps> = ({
                         onStart={onStartTask}
                         onClearActiveTask={onClearActiveTask}
                         isActiveTask={activeTaskId === todo.id}
+                        onTagClick={(tag) => setSelectedTag((cur) => (cur === tag ? null : tag))}
                       />
                     ))}
                   </div>

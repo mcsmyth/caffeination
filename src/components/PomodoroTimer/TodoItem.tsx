@@ -13,7 +13,9 @@ import {
   CheckCircle2,
   Pencil,
   Check,
+  ExternalLink,
 } from 'lucide-react';
+import { getTaskNote, tokenizeTaskText } from '../../utils/taskTextUtils';
 
 const MAX_TODO_LENGTH = 200;
 
@@ -37,6 +39,7 @@ interface TodoItemProps {
   onClearActiveTask?: () => void;
   isActiveTask?: boolean;
   isDraggable?: boolean;
+  onTagClick?: (tag: string) => void;
 }
 
 export const TodoItem: React.FC<TodoItemProps> = ({
@@ -48,6 +51,7 @@ export const TodoItem: React.FC<TodoItemProps> = ({
   onClearActiveTask,
   isActiveTask = false,
   isDraggable = true,
+  onTagClick,
 }) => {
   const [isEditing, setIsEditing] = useState(false);
   const [draftText, setDraftText] = useState(todo.text);
@@ -243,74 +247,116 @@ export const TodoItem: React.FC<TodoItemProps> = ({
         )}
       </button>
 
-      {/* Task Text */}
-      <div className="flex-1 flex items-center gap-2 min-w-0">
-        <label
-          className={`flex-1 cursor-pointer select-none truncate transition-all duration-200 ${
-            todo.completed
-              ? 'line-through text-gray-500 dark:text-gray-400'
-              : 'text-gray-800 dark:text-gray-200'
-          }`}
-          onClick={handleToggle}
-          onDoubleClick={(e) => {
-            if (showEditButton) {
-              e.stopPropagation();
-              startEditing();
-            }
-          }}
-          title={showEditButton ? 'Click to toggle, double-click to edit' : todo.text}
-        >
-          {todo.text}
-        </label>
-
-        {/* Active task indicator */}
-        {isActiveTask && (
-          onClearActiveTask ? (
-            <button
-              type="button"
-              onClick={onClearActiveTask}
-              className="flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium text-blue-700 dark:text-blue-300 bg-blue-100/80 dark:bg-blue-900/50 hover:bg-blue-200 dark:hover:bg-blue-800/70 transition-colors"
-              title="Stop focusing on this task"
-              aria-label={`Unpin "${todo.text}" as active task`}
-            >
-              <CircleDot className="w-3 h-3 animate-pulse" />
-              <span>active</span>
-              <X className="w-3 h-3 opacity-70" />
-            </button>
-          ) : (
-            <span className="flex items-center gap-1 text-xs font-medium text-blue-700 dark:text-blue-300">
-              <CircleDot className="w-3 h-3 animate-pulse" />
-              active
-            </span>
-          )
-        )}
-
-        {/* Time-tracking badge */}
-        {showTimeBadge && (
-          <span
-            className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium tabular-nums ${
-              overEstimate
-                ? 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300'
-                : 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300'
+      {/* Task Text + Clickable URLs + #Tags + Optional Context Note */}
+      <div className="flex-1 flex flex-col min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <div
+            className={`flex-1 cursor-pointer select-none text-sm leading-snug break-words transition-all duration-200 ${
+              todo.completed
+                ? 'line-through text-gray-500 dark:text-gray-400'
+                : 'text-gray-800 dark:text-gray-200'
             }`}
-            title={
-              estimateMin > 0
-                ? `${formatMinutes(accumulatedMin)} of ${formatMinutes(estimateMin)} estimated`
-                : `${formatMinutes(accumulatedMin)} focused so far`
-            }
+            onClick={handleToggle}
+            onDoubleClick={(e) => {
+              if (showEditButton) {
+                e.stopPropagation();
+                startEditing();
+              }
+            }}
+            title={showEditButton ? 'Click to toggle, double-click to edit' : todo.text}
           >
-            <Hourglass className="w-3 h-3" />
-            {formatMinutes(accumulatedMin)}
-            {estimateMin > 0 && ` / ${formatMinutes(estimateMin)}`}
-          </span>
-        )}
+            {tokenizeTaskText(todo.text).map((tok, idx) => {
+              if (tok.type === 'url') {
+                return (
+                  <a
+                    key={idx}
+                    href={tok.value}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => e.stopPropagation()}
+                    className="inline-flex items-center gap-1 mx-0.5 px-1.5 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-300 hover:underline text-xs font-medium align-baseline"
+                    title={tok.value}
+                  >
+                    <span>{tok.label}</span>
+                    <ExternalLink className="w-2.5 h-2.5 flex-shrink-0" />
+                  </a>
+                );
+              }
+              if (tok.type === 'tag') {
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onTagClick?.(tok.tag);
+                    }}
+                    className="inline-flex items-center mx-0.5 px-1.5 py-0.5 rounded-full bg-amber-100/90 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 hover:bg-amber-200 dark:hover:bg-amber-900/70 text-[11px] font-semibold align-baseline transition-colors"
+                    title={`Filter by ${tok.tag}`}
+                  >
+                    {tok.value}
+                  </button>
+                );
+              }
+              return <React.Fragment key={idx}>{tok.value}</React.Fragment>;
+            })}
+          </div>
 
-        {/* Time Spent Badge (for completed tasks) */}
-        {todo.completed && todo.timeSpent !== undefined && todo.timeSpent > 0 && (
-          <span className="flex items-center gap-1 px-2 py-1 rounded-full bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 text-xs font-medium">
-            <Clock className="w-3 h-3" />
-            {formatTimeSpent(todo.timeSpent)}
-          </span>
+          {/* Active task indicator */}
+          {isActiveTask &&
+            (onClearActiveTask ? (
+              <button
+                type="button"
+                onClick={onClearActiveTask}
+                className="flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium text-blue-700 dark:text-blue-300 bg-blue-100/80 dark:bg-blue-900/50 hover:bg-blue-200 dark:hover:bg-blue-800/70 transition-colors flex-shrink-0"
+                title="Stop focusing on this task"
+                aria-label={`Unpin "${todo.text}" as active task`}
+              >
+                <CircleDot className="w-3 h-3 animate-pulse" />
+                <span>active</span>
+                <X className="w-3 h-3 opacity-70" />
+              </button>
+            ) : (
+              <span className="flex items-center gap-1 text-xs font-medium text-blue-700 dark:text-blue-300 flex-shrink-0">
+                <CircleDot className="w-3 h-3 animate-pulse" />
+                active
+              </span>
+            ))}
+
+          {/* Time-tracking badge */}
+          {showTimeBadge && (
+            <span
+              className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium tabular-nums flex-shrink-0 ${
+                overEstimate
+                  ? 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300'
+                  : 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300'
+              }`}
+              title={
+                estimateMin > 0
+                  ? `${formatMinutes(accumulatedMin)} of ${formatMinutes(estimateMin)} estimated`
+                  : `${formatMinutes(accumulatedMin)} focused so far`
+              }
+            >
+              <Hourglass className="w-3 h-3" />
+              {formatMinutes(accumulatedMin)}
+              {estimateMin > 0 && ` / ${formatMinutes(estimateMin)}`}
+            </span>
+          )}
+
+          {/* Time Spent Badge (for completed tasks) */}
+          {todo.completed && todo.timeSpent !== undefined && todo.timeSpent > 0 && (
+            <span className="flex items-center gap-1 px-2 py-1 rounded-full bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 text-xs font-medium flex-shrink-0">
+              <Clock className="w-3 h-3" />
+              {formatTimeSpent(todo.timeSpent)}
+            </span>
+          )}
+        </div>
+
+        {/* Optional "Where I left off" context note */}
+        {!todo.completed && getTaskNote(todo.id) && (
+          <p className="text-[11px] text-amber-700/90 dark:text-amber-300/80 truncate mt-0.5">
+            Next: {getTaskNote(todo.id)}
+          </p>
         )}
       </div>
 

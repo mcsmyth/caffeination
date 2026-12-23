@@ -56,7 +56,7 @@ export const TimerPresets: React.FC<TimerPresetsProps> = ({
     }
     if (!isEditingCustom) {
       const seconds = minutesToSeconds(customMinutes);
-      if (customMinutes >= 1 && customMinutes <= 60) {
+      if (customMinutes >= 1 && customMinutes <= 120) {
         onSelectPreset(seconds, 'focus');
       }
       setIsEditingCustom(true);
@@ -68,7 +68,7 @@ export const TimerPresets: React.FC<TimerPresetsProps> = ({
       e.preventDefault();
     }
 
-    if (customMinutes >= 1 && customMinutes <= 60) {
+    if (customMinutes >= 1 && customMinutes <= 120) {
       const seconds = minutesToSeconds(customMinutes);
       onSetCustomTime(seconds);
       onSelectPreset(seconds, 'focus');
@@ -151,7 +151,7 @@ export const TimerPresets: React.FC<TimerPresetsProps> = ({
               ref={inputRef}
               type="number"
               min="1"
-              max="60"
+              max="120"
               value={customMinutes || ''}
               onChange={handleCustomChange}
               onBlur={handleCustomBlur}

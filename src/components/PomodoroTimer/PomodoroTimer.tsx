@@ -59,11 +59,25 @@ import {
   Lock,
   LogIn,
   Music,
+  PictureInPicture2,
   Plus,
   Search,
   Settings,
   X,
 } from 'lucide-react';
+import {
+  formatEndsAtTime,
+  getTaskNote,
+  parseTaskQuickInput,
+  TASK_NOTES_UPDATED_EVENT,
+} from '../../utils/taskTextUtils';
+import { copyStandupToClipboard } from '../../utils/standupUtils';
+import {
+  isDocumentPiPSupported,
+  MiniTimerPiPController,
+  openMiniTimerPiP,
+  updateLiveFavicon,
+} from '../../utils/pipAndFaviconUtils';
 import { FocusSession } from '../../db/db';
 import {
   generateSessionId,
@@ -223,6 +237,23 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     drinkId: BrewDrinkId;
   } | null>(null);
   const [isFocusHudIdle, setIsFocusHudIdle] = useState<boolean>(false);
+  const [isQuickCaptureOpen, setIsQuickCaptureOpen] = useState<boolean>(false);
+  const [quickCaptureText, setQuickCaptureText] = useState<string>('');
+  const quickCaptureInputRef = useRef<HTMLInputElement>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [activeTaskNote, setActiveTaskNote] = useState<string>('');
+  const pipControllerRef = useRef<MiniTimerPiPController | null>(null);
+  const [isPiPOpen, setIsPiPOpen] = useState<boolean>(false);
+  const pipSupported = isDocumentPiPSupported();
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+    }, 2400);
+  }, []);
 
   // Brew-a-Drink & Loyalty Punch Card state
   const [loyaltyState, setLoyaltyState] = useState<LoyaltyState>(() => getLoyaltyState());
@@ -519,6 +550,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       isShortcutsOpen ||
       isCommandPaletteOpen ||
       isTodoPanelOpen ||
+      isQuickCaptureOpen ||
       resetConfirm !== null ||
       summary !== null;
 
@@ -559,9 +591,30 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     isShortcutsOpen,
     isCommandPaletteOpen,
     isTodoPanelOpen,
+    isQuickCaptureOpen,
     resetConfirm,
     summary,
   ]);
+
+  // Autofocus Quick Distraction Capture input when opened
+  useEffect(() => {
+    if (isQuickCaptureOpen) {
+      const id = requestAnimationFrame(() => {
+        quickCaptureInputRef.current?.focus();
+      });
+      return () => cancelAnimationFrame(id);
+    }
+  }, [isQuickCaptureOpen]);
+
+  // Sync per-task "Where I left off" note for active task pill
+  useEffect(() => {
+    const refreshNote = () => setActiveTaskNote(getTaskNote(activeTask?.id));
+    refreshNote();
+    window.addEventListener(TASK_NOTES_UPDATED_EVENT, refreshNote);
+    return () => {
+      window.removeEventListener(TASK_NOTES_UPDATED_EVENT, refreshNote);
+    };
+  }, [activeTask?.id]);
 
   const handleCompleteActiveTask = () => {
     if (!activeTask) return;
@@ -788,13 +841,102 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     window.dispatchEvent(new CustomEvent('localPreferenceChanged', { detail: { key: STORAGE_KEY } }));
   };
 
-  const handleQuickAddTask = useCallback((text: string) => {
-    const trimmed = text.trim();
-    if (!trimmed) return;
-    const nextTodo = createTodo(trimmed);
-    const updated = [...loadTodos(), nextTodo];
-    saveTodos(updated);
-    setShowAnalytics(false);
+  const handleQuickAddTask = useCallback(
+    (rawText: string) => {
+      const parsed = parseTaskQuickInput(rawText);
+      if (!parsed.text) return;
+      const nextTodo = createTodo(parsed.text, parsed.estimateMinutes);
+      const updated = [...loadTodos(), nextTodo];
+      saveTodos(updated);
+      setShowAnalytics(false);
+      showToast(
+        parsed.estimateMinutes
+          ? `Parked in Tasks (${parsed.estimateMinutes}m)`
+          : 'Parked in Tasks'
+      );
+    },
+    [showToast]
+  );
+
+  const handleStartDuration = useCallback(
+    (minutes: number) => {
+      const seconds = minutesToSeconds(minutes);
+      const isFreePreset =
+        seconds === DEFAULT_PRESETS.POMODORO ||
+        seconds === DEFAULT_PRESETS.EXTENDED ||
+        seconds === DEFAULT_PRESETS.SHORT_BREAK ||
+        seconds === DEFAULT_PRESETS.MEDIUM_BREAK;
+
+      if (!featureAccess.customTime && !isFreePreset) {
+        setIsSignInOpen(true);
+        return;
+      }
+
+      setShowAnalytics(false);
+      setSessionKind('focus');
+      setLastFocusTime(seconds);
+      setInitialTime(seconds);
+      if (!isFreePreset) {
+        setCustomTime(seconds);
+        try {
+          localStorage.setItem(STORAGE_KEY, seconds.toString());
+        } catch {}
+      }
+      extendedSecondsRef.current = 0;
+      setExtendedSeconds(0);
+      completedDurationOverrideRef.current = null;
+      timer.setTime(seconds);
+      setAutoStartTick((t) => t + 1);
+    },
+    [featureAccess.customTime, timer]
+  );
+
+  const handleCopyStandup = useCallback(async () => {
+    const res = await copyStandupToClipboard();
+    showToast(res.copied ? 'Daily standup copied (Markdown)' : 'Could not copy standup');
+  }, [showToast]);
+
+  // Keep latest toggle/reset handlers in refs for Document PiP window button callbacks
+  const pipActionsRef = useRef<{ toggle: () => void; reset: () => void }>({
+    toggle: () => {},
+    reset: () => {},
+  });
+  pipActionsRef.current = {
+    toggle: () => {
+      if (timer.isRunning) timer.pause();
+      else timer.start();
+    },
+    reset: handleReset,
+  };
+
+  const handleTogglePiP = useCallback(async () => {
+    if (pipControllerRef.current?.isOpen()) {
+      pipControllerRef.current.close();
+      pipControllerRef.current = null;
+      setIsPiPOpen(false);
+      return;
+    }
+    const controller = await openMiniTimerPiP({
+      onToggleRun: () => pipActionsRef.current.toggle(),
+      onReset: () => pipActionsRef.current.reset(),
+      onClose: () => {
+        pipControllerRef.current = null;
+        setIsPiPOpen(false);
+      },
+    });
+    if (controller) {
+      pipControllerRef.current = controller;
+      setIsPiPOpen(true);
+    } else {
+      showToast('Floating mini-timer unavailable in this browser');
+    }
+  }, [showToast]);
+
+  // Close PiP window cleanly on unmount
+  useEffect(() => {
+    return () => {
+      pipControllerRef.current?.close();
+    };
   }, []);
 
   // Global keyboard shortcuts (including Cmd+K / Ctrl+K Spotlight search anywhere)
@@ -803,6 +945,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       // Cmd+K (macOS) or Ctrl+K (Windows/Linux) toggles Spotlight command search from anywhere
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        setIsQuickCaptureOpen(false);
         setIsCommandPaletteOpen((prev) => !prev);
         return;
       }
@@ -812,6 +955,8 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       if (e.key === 'Escape') {
         if (resetConfirm !== null) {
           setResetConfirm(null);
+        } else if (isQuickCaptureOpen) {
+          setIsQuickCaptureOpen(false);
         } else if (isCommandPaletteOpen) {
           setIsCommandPaletteOpen(false);
         } else if (isSignInOpen) {
@@ -838,6 +983,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
 
       if (
         resetConfirm !== null ||
+        isQuickCaptureOpen ||
         isCommandPaletteOpen ||
         isProfileOpen ||
         isSignInOpen ||
@@ -877,6 +1023,10 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       } else if (lower === 't' && featureAccess.todoList) {
         e.preventDefault();
         setIsTodoPanelOpen((prev) => !prev);
+      } else if (lower === 'q' && featureAccess.todoList) {
+        e.preventDefault();
+        setQuickCaptureText('');
+        setIsQuickCaptureOpen(true);
       } else if ((e.key === '+' || e.key === '=') && timer.isRunning) {
         e.preventDefault();
         handleExtendSession();
@@ -892,6 +1042,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     handleReset,
     handleExtendSession,
     resetConfirm,
+    isQuickCaptureOpen,
     isCommandPaletteOpen,
     isSignInOpen,
     isDrinkPickerOpen,
@@ -910,6 +1061,48 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
   const sessionProgressPercent =
     totalSessionSeconds > 0 ? Math.min(100, (elapsedSeconds / totalSessionSeconds) * 100) : 0;
   const canFinishEarly = !timer.isComplete && elapsedSeconds >= 10;
+  const isPausedMidSession = !timer.isRunning && !timer.isComplete && elapsedSeconds > 0;
+  const isSessionActive = timer.isRunning || isPausedMidSession;
+  const endsAtLabel =
+    !timer.isComplete && timer.timeRemaining > 0
+      ? formatEndsAtTime(timer.timeRemaining)
+      : undefined;
+
+  // Dynamic SVG browser-tab favicon showing live progress ring
+  useEffect(() => {
+    updateLiveFavicon({
+      isActive: isSessionActive,
+      isPaused: isPausedMidSession,
+      isComplete: timer.isComplete,
+      sessionKind,
+      progressPercent: sessionProgressPercent,
+    });
+  }, [isSessionActive, isPausedMidSession, timer.isComplete, sessionKind, sessionProgressPercent]);
+
+  // Keep floating Document Picture-in-Picture mini-timer synced live every tick
+  useEffect(() => {
+    if (!isPiPOpen || !pipControllerRef.current?.isOpen()) return;
+    pipControllerRef.current.update({
+      timeText: formatTime(timer.timeRemaining),
+      endsAtText: endsAtLabel ?? '',
+      taskText: sessionKind === 'focus' && activeTask ? activeTask.text : '',
+      drinkName: effectiveDrink.name,
+      sessionKind,
+      isRunning: timer.isRunning,
+      isComplete: timer.isComplete,
+      progressPercent: sessionProgressPercent,
+    });
+  }, [
+    isPiPOpen,
+    timer.timeRemaining,
+    timer.isRunning,
+    timer.isComplete,
+    endsAtLabel,
+    sessionKind,
+    activeTask,
+    effectiveDrink.name,
+    sessionProgressPercent,
+  ]);
 
   // Build live Spotlight command catalog across all Caffeination features
   const paletteCommands = useMemo<PaletteCommand[]>(() => {
@@ -1005,10 +1198,10 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       },
       {
         id: 'preset-extended',
-        title: 'Deep Focus (30 min)',
-        subtitle: '30-minute extended focus session',
+        title: 'Deep Focus (45 min)',
+        subtitle: '45-minute deep coding & focus block',
         category: 'Timer',
-        keywords: ['extended', 'deep work', 'focus', '30', 'preset', 'timer'],
+        keywords: ['extended', 'deep work', 'focus', '45', 'preset', 'timer'],
         badge:
           initialTime === DEFAULT_PRESETS.EXTENDED && sessionKind === 'focus'
             ? 'Selected'
@@ -1436,6 +1629,50 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           setIsLoyaltyCardOpen(true);
         },
       },
+      ...(pipSupported
+        ? [
+            {
+              id: 'nav-popout-pip',
+              title: isPiPOpen ? 'Close Floating Mini-Timer' : 'Pop Out Floating Mini-Timer',
+              subtitle: 'Float a compact timer over VS Code, Terminal, or Figma',
+              category: 'Navigation & Data' as const,
+              keywords: ['pip', 'picture in picture', 'float', 'mini', 'overlay', 'window', 'vscode'],
+              badge: isPiPOpen ? 'Open' : undefined,
+              iconName: 'monitor' as const,
+              onSelect: () => {
+                void handleTogglePiP();
+              },
+            },
+          ]
+        : []),
+      ...(featureAccess.todoList
+        ? [
+            {
+              id: 'tasks-park-thought',
+              title: 'Park a Distraction / Quick Capture',
+              subtitle: 'Drop a quick note into Tasks without leaving focus mode',
+              category: 'Tasks' as const,
+              keywords: ['park', 'capture', 'scratchpad', 'note', 'distraction', 'inbox', 'quick'],
+              shortcut: 'Q',
+              iconName: 'plus' as const,
+              onSelect: () => {
+                setQuickCaptureText('');
+                setIsQuickCaptureOpen(true);
+              },
+            },
+          ]
+        : []),
+      {
+        id: 'data-copy-standup',
+        title: 'Copy Daily Standup (Markdown)',
+        subtitle: 'Copy completed tasks, focus time & up-next list for Slack / Linear',
+        category: 'Navigation & Data',
+        keywords: ['standup', 'slack', 'summary', 'markdown', 'report', 'daily', 'copy'],
+        iconName: 'check',
+        onSelect: () => {
+          void handleCopyStandup();
+        },
+      },
       {
         id: 'nav-shortcuts',
         title: 'Show Keyboard Shortcuts',
@@ -1498,10 +1735,14 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     featureAccess.todoList,
     effectiveDrink.name,
     loyaltyState,
+    pipSupported,
+    isPiPOpen,
     handleReset,
     handleExtendSession,
     handleFinishEarly,
     handlePresetSelect,
+    handleTogglePiP,
+    handleCopyStandup,
     setActiveTaskId,
     setIsDarkMode,
     signOutUser,
@@ -1518,6 +1759,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           onClose={() => setIsCommandPaletteOpen(false)}
           commands={paletteCommands}
           onQuickAddTask={handleQuickAddTask}
+          onStartDuration={handleStartDuration}
         />
       </>
     );
@@ -1541,8 +1783,8 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       {/* Coffee Shop Full Screen View - Always visible */}
       <div className="fixed inset-0 z-0">
         <CoffeeMug>
-          {/* ── RUNNING MODE — Apple HIG Deference with 3.5s HUD auto-fade ── */}
-          {timer.isRunning && (
+          {/* ── ACTIVE FOCUS / PAUSED MODE — Apple HIG Deference (zero layout jump on pause) ── */}
+          {isSessionActive && (
             <div className="relative z-20 h-full w-full flex flex-col items-center justify-center px-4 py-16">
               {/* Top Center: Frosted Mode Bar + Active Task Pill */}
               <div
@@ -1557,42 +1799,53 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                 />
 
                 {sessionKind === 'focus' && activeTask && featureAccess.todoList && (
-                  <div
-                    className="flex items-center gap-2 max-w-md min-h-[40px] px-3.5 py-1.5 rounded-full hig-glass text-white"
-                    role="status"
-                    aria-label={`Focusing on ${activeTask.text}`}
-                  >
-                    <CircleDot className="w-3.5 h-3.5 text-amber-400 animate-pulse flex-shrink-0" />
-                    <span className="text-xs sm:text-sm font-medium truncate">
-                      {activeTask.text}
-                    </span>
-                    {((activeTask.minutesAccumulated ?? 0) > 0 ||
-                      (activeTask.timeEstimateMinutes ?? 0) > 0) && (
-                      <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 text-[11px] font-medium tabular-nums flex-shrink-0">
-                        <Hourglass className="w-3 h-3" />
-                        {formatMinutes(activeTask.minutesAccumulated ?? 0)}
-                        {(activeTask.timeEstimateMinutes ?? 0) > 0 &&
-                          ` / ${formatMinutes(activeTask.timeEstimateMinutes!)}`}
+                  <div className="flex flex-col items-center gap-1 max-w-md">
+                    <div
+                      className="flex items-center gap-2 max-w-full min-h-[40px] px-3.5 py-1.5 rounded-full hig-glass text-white"
+                      role="status"
+                      aria-label={`Focusing on ${activeTask.text}`}
+                    >
+                      <CircleDot
+                        className={`w-3.5 h-3.5 text-amber-400 flex-shrink-0 ${
+                          timer.isRunning ? 'animate-pulse' : 'opacity-60'
+                        }`}
+                      />
+                      <span className="text-xs sm:text-sm font-medium truncate">
+                        {activeTask.text}
+                      </span>
+                      {((activeTask.minutesAccumulated ?? 0) > 0 ||
+                        (activeTask.timeEstimateMinutes ?? 0) > 0) && (
+                        <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 text-[11px] font-medium tabular-nums flex-shrink-0">
+                          <Hourglass className="w-3 h-3" />
+                          {formatMinutes(activeTask.minutesAccumulated ?? 0)}
+                          {(activeTask.timeEstimateMinutes ?? 0) > 0 &&
+                            ` / ${formatMinutes(activeTask.timeEstimateMinutes!)}`}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleCompleteActiveTask}
+                        className="p-1.5 rounded-full hover:bg-emerald-500/25 text-emerald-300 hover:text-emerald-200 transition-colors flex-shrink-0"
+                        title="Mark task complete"
+                        aria-label={`Mark "${activeTask.text}" complete`}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTaskId(null)}
+                        className="p-1.5 rounded-full hover:bg-white/15 text-white/65 hover:text-white transition-colors flex-shrink-0"
+                        title="Unpin active task"
+                        aria-label="Unpin active task"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                    {activeTaskNote && (
+                      <span className="px-3 py-0.5 rounded-full bg-black/30 text-[11px] text-amber-200/90 truncate max-w-[85vw] sm:max-w-md">
+                        Next: {activeTaskNote}
                       </span>
                     )}
-                    <button
-                      type="button"
-                      onClick={handleCompleteActiveTask}
-                      className="p-1.5 rounded-full hover:bg-emerald-500/25 text-emerald-300 hover:text-emerald-200 transition-colors flex-shrink-0"
-                      title="Mark task complete"
-                      aria-label={`Mark "${activeTask.text}" complete`}
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTaskId(null)}
-                      className="p-1.5 rounded-full hover:bg-white/15 text-white/65 hover:text-white transition-colors flex-shrink-0"
-                      title="Unpin active task"
-                      aria-label="Unpin active task"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
                   </div>
                 )}
               </div>
@@ -1615,6 +1868,8 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                   timeRemaining={timer.timeRemaining}
                   isComplete={timer.isComplete}
                   overlay={true}
+                  endsAtLabel={endsAtLabel}
+                  isPaused={isPausedMidSession}
                 />
 
                 <div
@@ -1657,7 +1912,9 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                         aria-label="Finish session early and log time"
                       >
                         <Check className="w-3 h-3" />
-                        <span>Finish &amp; log</span>
+                        <span>
+                          Finish &amp; log ({Math.max(1, Math.round(elapsedSeconds / 60))}m)
+                        </span>
                       </button>
                     )}
                   </div>
@@ -1706,7 +1963,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           )}
 
           {/* ── IDLE MODE — Serene, scroll-free single-screen café workspace ── */}
-          {!timer.isRunning && (
+          {!isSessionActive && (
             <div className="relative z-20 h-full w-full flex flex-col">
               {/* Quiet Unified Top Bar (44pt HIG targets) */}
               <header className="fixed top-0 inset-x-0 z-30 flex items-center justify-between gap-3 px-4 sm:px-6 py-4 pointer-events-none">
@@ -1797,14 +2054,15 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                   onRequestSignIn={() => setIsSignInOpen(true)}
                 />
 
-                {/* Hero Clock */}
+                {/* Hero Clock + Quiet Ends-At Time */}
                 <TimerDisplay
                   timeRemaining={timer.timeRemaining}
                   isComplete={timer.isComplete}
                   overlay={true}
+                  endsAtLabel={endsAtLabel}
                 />
 
-                {/* Primary Controls + Paused Mid-Session Actions */}
+                {/* Primary Controls */}
                 <div className="flex flex-col items-center gap-3">
                   <TimerControls
                     isRunning={timer.isRunning}
@@ -1815,62 +2073,46 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                     overlay={true}
                     sessionId={timer.sessionId}
                   />
-
-                  {canFinishEarly && (
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={handleExtendSession}
-                        className="flex items-center gap-1 min-h-[36px] px-3.5 py-1 rounded-full hig-glass-interactive text-white/90 text-xs font-medium"
-                      >
-                        <Plus className="w-3 h-3" />
-                        <span>+5 min</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleFinishEarly}
-                        className="flex items-center gap-1 min-h-[36px] px-3.5 py-1 rounded-full bg-emerald-600/80 hover:bg-emerald-600 text-white text-xs font-medium border border-white/15 backdrop-blur-md transition-colors"
-                      >
-                        <Check className="w-3 h-3" />
-                        <span>
-                          Finish &amp; log ({Math.max(1, Math.round(elapsedSeconds / 60))}m)
-                        </span>
-                      </button>
-                    </div>
-                  )}
                 </div>
 
                 {/* Single-Line Focus Task Pill (44pt HIG hit target) */}
                 {featureAccess.todoList ? (
                   activeTask ? (
-                    <div className="inline-flex items-center gap-2 max-w-[90vw] sm:max-w-md min-h-[44px] pl-4 pr-2 rounded-full hig-glass text-white">
-                      <CircleDot className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
-                      <button
-                        type="button"
-                        onClick={() => setIsTodoPanelOpen(true)}
-                        className="min-h-[40px] text-xs sm:text-sm font-medium truncate hover:text-amber-200 transition-colors text-left"
-                        title="Open tasks drawer (T)"
-                      >
-                        {activeTask.text}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleCompleteActiveTask}
-                        className="p-2 rounded-full hover:bg-emerald-500/25 text-emerald-300 hover:text-emerald-200 transition-colors flex-shrink-0"
-                        title="Mark task complete"
-                        aria-label={`Mark "${activeTask.text}" complete`}
-                      >
-                        <CheckCircle2 className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTaskId(null)}
-                        className="p-2 rounded-full hover:bg-white/15 text-white/60 hover:text-white transition-colors flex-shrink-0"
-                        title="Unpin active task"
-                        aria-label="Unpin active task"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
+                    <div className="flex flex-col items-center gap-1.5 max-w-[90vw] sm:max-w-md">
+                      <div className="inline-flex items-center gap-2 max-w-full min-h-[44px] pl-4 pr-2 rounded-full hig-glass text-white">
+                        <CircleDot className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                        <button
+                          type="button"
+                          onClick={() => setIsTodoPanelOpen(true)}
+                          className="min-h-[40px] text-xs sm:text-sm font-medium truncate hover:text-amber-200 transition-colors text-left"
+                          title="Open tasks drawer (T)"
+                        >
+                          {activeTask.text}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleCompleteActiveTask}
+                          className="p-2 rounded-full hover:bg-emerald-500/25 text-emerald-300 hover:text-emerald-200 transition-colors flex-shrink-0"
+                          title="Mark task complete"
+                          aria-label={`Mark "${activeTask.text}" complete`}
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTaskId(null)}
+                          className="p-2 rounded-full hover:bg-white/15 text-white/60 hover:text-white transition-colors flex-shrink-0"
+                          title="Unpin active task"
+                          aria-label="Unpin active task"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      {activeTaskNote && (
+                        <span className="px-3 py-0.5 rounded-full bg-black/30 text-[11px] text-amber-200/90 truncate max-w-full">
+                          Next: {activeTaskNote}
+                        </span>
+                      )}
                     </div>
                   ) : (
                     <button
@@ -1878,7 +2120,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                       onClick={() => setIsTodoPanelOpen(true)}
                       className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-full hig-glass-interactive text-white/85 hover:text-white text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-amber-400/75"
                       aria-label="Open focus tasks drawer"
-                      title="Manage tasks (T)"
+                      title="Manage tasks (T) · Park distraction (Q)"
                     >
                       <ListTodo className="w-4 h-4 text-amber-300/90" />
                       <span>What are you focusing on?</span>
@@ -1927,7 +2169,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         {/* Slide-Over Focus Tasks Drawer — accessible in both idle and running modes for signed-in users */}
         {featureAccess.todoList && (
           <TodoListPanel
-            isTimerRunning={timer.isRunning}
+            isTimerRunning={isSessionActive}
             sessionId={timer.sessionId}
             isTimerActive={timer.isRunning}
             activeTaskId={activeTaskId}
@@ -1935,7 +2177,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
             onClearActiveTask={() => setActiveTaskId(null)}
             isOpen={isTodoPanelOpen}
             onOpenChange={setIsTodoPanelOpen}
-            showFloatingToggle={timer.isRunning}
+            showFloatingToggle={isSessionActive}
             dimmed={isFocusHudIdle}
           />
         )}
@@ -1948,6 +2190,22 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           role="toolbar"
           aria-label="Workspace tools"
         >
+          {isSessionActive && pipSupported && (
+            <button
+              type="button"
+              onClick={() => void handleTogglePiP()}
+              className={`flex items-center justify-center w-11 h-11 rounded-full active:scale-95 transition-all focus:outline-none focus:ring-2 focus:ring-amber-400/75 ${
+                isPiPOpen
+                  ? 'text-amber-300 bg-white/15'
+                  : 'text-white/85 hover:text-white hover:bg-white/10'
+              }`}
+              aria-label={isPiPOpen ? 'Close floating mini-timer' : 'Pop out floating mini-timer'}
+              title={isPiPOpen ? 'Close floating mini-timer' : 'Pop out mini-timer over IDE'}
+            >
+              <PictureInPicture2 className="w-4 h-4" />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setIsCommandPaletteOpen(true)}
@@ -2044,6 +2302,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         onClose={() => setIsCommandPaletteOpen(false)}
         commands={paletteCommands}
         onQuickAddTask={featureAccess.todoList ? handleQuickAddTask : undefined}
+        onStartDuration={handleStartDuration}
       />
 
       {/* Song Change Toast */}
@@ -2057,6 +2316,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         sessionKind={summary?.kind ?? 'focus'}
         drinkId={summary?.drinkId ?? effectiveDrink.id}
         brewReward={summary?.brewReward}
+        activeTask={activeTask ? { id: activeTask.id, text: activeTask.text } : null}
         suggestedBreakSeconds={summary?.suggestedBreakSeconds}
         suggestedBreakIsLong={summary?.suggestedBreakIsLong}
         onClose={() => setSummary(null)}
@@ -2068,6 +2328,70 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           setIsLoyaltyCardOpen(true);
         }}
       />
+
+      {/* 1-Keystroke "Park a Distraction" Quick Capture Pill (Q) */}
+      {isQuickCaptureOpen && featureAccess.todoList && (
+        <>
+          <div
+            className="fixed inset-0 z-[75] bg-black/35 backdrop-blur-xs animate-in fade-in duration-100"
+            onClick={() => setIsQuickCaptureOpen(false)}
+            aria-hidden="true"
+          />
+          <div className="fixed inset-x-0 top-[20vh] z-[80] flex justify-center px-4 pointer-events-none">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (quickCaptureText.trim()) {
+                  handleQuickAddTask(quickCaptureText);
+                  setQuickCaptureText('');
+                  setIsQuickCaptureOpen(false);
+                }
+              }}
+              className="pointer-events-auto w-full max-w-md rounded-2xl bg-[#1c1c1e]/95 backdrop-blur-2xl border border-white/15 shadow-2xl p-2 flex items-center gap-2 animate-in fade-in zoom-in-95 duration-150"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Park a distraction in Tasks"
+            >
+              <ListTodo className="w-4 h-4 text-amber-400 ml-2.5 flex-shrink-0" />
+              <input
+                ref={quickCaptureInputRef}
+                type="text"
+                value={quickCaptureText}
+                onChange={(e) => setQuickCaptureText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setIsQuickCaptureOpen(false);
+                  }
+                }}
+                maxLength={200}
+                placeholder="Park a thought (e.g. Ping Alex about deploy 15m #slack)..."
+                className="flex-1 min-w-0 bg-transparent text-sm text-white placeholder-white/45 py-2 focus:outline-none"
+                aria-label="Quick capture task"
+              />
+              <button
+                type="submit"
+                disabled={!quickCaptureText.trim()}
+                className="min-h-[38px] px-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-gray-950 text-xs font-semibold transition-colors flex-shrink-0"
+              >
+                Park
+              </button>
+            </form>
+          </div>
+        </>
+      )}
+
+      {/* Subtle Apple HIG Status Toast Pill */}
+      {toastMessage && (
+        <div
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[90] px-4 py-2 rounded-full hig-glass text-white text-xs font-medium flex items-center gap-2 animate-in fade-in slide-in-from-bottom-2 duration-150 pointer-events-none"
+          role="status"
+          aria-live="polite"
+        >
+          <Check className="w-3.5 h-3.5 text-emerald-400" />
+          <span>{toastMessage}</span>
+        </div>
+      )}
 
       {/* Apple HIG Destructive Action Alert — confirms resetting an active brew (>=60s) */}
       {resetConfirm && (

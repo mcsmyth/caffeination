@@ -12,6 +12,7 @@ import { loadTodos } from '../../utils/todoUtils';
 import { getStreakData } from '../../utils/streakUtils';
 import { getDailyGoalMinutes, getTodayFocusSeconds } from '../../utils/goalsUtils';
 import { secondsToMinutes, SessionKind } from '../../utils/timerUtils';
+import { getTaskNote, setTaskNote } from '../../utils/taskTextUtils';
 import { AnimeDrinkIcon, AnimeStampIcon } from './AnimeDrinkIcon';
 
 interface SessionSummaryModalProps {
@@ -21,6 +22,7 @@ interface SessionSummaryModalProps {
   sessionKind?: SessionKind;
   drinkId?: BrewDrinkId;
   brewReward?: BrewRewardResult | null;
+  activeTask?: { id: string; text: string } | null;
   suggestedBreakSeconds?: number;
   suggestedBreakIsLong?: boolean;
   onClose: () => void;
@@ -46,6 +48,7 @@ export const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
   sessionKind = 'focus',
   drinkId = DEFAULT_BREW_DRINK_ID,
   brewReward,
+  activeTask = null,
   suggestedBreakSeconds,
   suggestedBreakIsLong = false,
   onClose,
@@ -63,6 +66,22 @@ export const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
     todayFocus: getTodayFocusSeconds(),
     goalMinutes: getDailyGoalMinutes(),
   }));
+  const [nextStepNote, setNextStepNote] = useState<string>('');
+
+  useEffect(() => {
+    if (isOpen && activeTask?.id) {
+      setNextStepNote(getTaskNote(activeTask.id));
+    } else if (!isOpen) {
+      setNextStepNote('');
+    }
+  }, [isOpen, activeTask?.id]);
+
+  const handleNoteChange = (value: string) => {
+    setNextStepNote(value);
+    if (activeTask?.id) {
+      setTaskNote(activeTask.id, value);
+    }
+  };
 
   useEffect(() => {
     if (isOpen && showProgressMetrics) {
@@ -305,6 +324,27 @@ export const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
                     </li>
                   ))}
                 </ul>
+              </div>
+            )}
+
+            {/* Optional "Where did you leave off?" context recovery note */}
+            {!isBreak && activeTask && (
+              <div className="rounded-xl bg-gray-50 dark:bg-gray-800/70 border border-gray-200/80 dark:border-gray-700 p-3 space-y-1.5">
+                <label
+                  htmlFor="session-next-step-note"
+                  className="block text-xs font-semibold text-gray-700 dark:text-gray-300"
+                >
+                  Next step note for &ldquo;{activeTask.text}&rdquo;
+                </label>
+                <input
+                  id="session-next-step-note"
+                  type="text"
+                  value={nextStepNote}
+                  onChange={(e) => handleNoteChange(e.target.value)}
+                  maxLength={160}
+                  placeholder="Where did you leave off? (e.g. Check retry backoff)"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
               </div>
             )}
 
