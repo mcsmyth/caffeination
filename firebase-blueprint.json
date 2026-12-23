@@ -1,0 +1,261 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private user profile, synced preferences, and lifetime focus statistics.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID matching the document ID.",
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User's private display name.",
+          "maxLength": 100
+        },
+        "tagline": {
+          "type": "string",
+          "description": "Optional personal focus tagline or bio.",
+          "maxLength": 160
+        },
+        "timezone": {
+          "type": "string",
+          "description": "IANA timezone identifier (e.g. America/Los_Angeles).",
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "description": "User's Google account email address (private).",
+          "maxLength": 320
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Google account avatar URL.",
+          "maxLength": 2048
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Unix epoch milliseconds when profile was created."
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Unix epoch milliseconds when profile was last updated."
+        },
+        "preferences": {
+          "type": "object",
+          "description": "Synced Caffeination app preferences (timer, theme, audio, built-in scene, cycles)."
+        },
+        "stats": {
+          "type": "object",
+          "description": "Aggregated lifetime focus statistics (longestStreak, totalFocusSeconds, totalSessions)."
+        },
+        "loyalty": {
+          "type": "object",
+          "description": "Optional Café Loyalty Punch Card state (totalStamps, completedCards, selectedDrinkId, claimedOrderKeys, updatedAt)."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "tagline",
+        "timezone",
+        "createdAt",
+        "updatedAt",
+        "preferences",
+        "stats"
+      ]
+    },
+    "TodoItem": {
+      "title": "Todo Item",
+      "description": "A user's private task item with optional focus estimate and accumulated minutes.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique task ID matching the document ID.",
+          "maxLength": 128
+        },
+        "text": {
+          "type": "string",
+          "description": "Task description.",
+          "maxLength": 500
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Whether the task is completed."
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Unix epoch milliseconds when task was created."
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Unix epoch milliseconds when task was last modified."
+        },
+        "completedAt": {
+          "type": "number",
+          "description": "Unix epoch milliseconds when task was completed."
+        },
+        "order": {
+          "type": "number",
+          "description": "Ordering weight (higher appears first)."
+        },
+        "sessionId": {
+          "type": "number",
+          "description": "Timer session number when task was completed."
+        },
+        "timeSpent": {
+          "type": "number",
+          "description": "Time spent in seconds during completion session."
+        },
+        "projectId": {
+          "type": "string",
+          "description": "Optional associated project ID.",
+          "maxLength": 128
+        },
+        "timeEstimateMinutes": {
+          "type": "number",
+          "description": "Planned focus time estimate in minutes."
+        },
+        "minutesAccumulated": {
+          "type": "number",
+          "description": "Logged focus minutes accumulated against this task."
+        }
+      },
+      "required": ["id", "text", "completed", "createdAt", "updatedAt", "order"]
+    },
+    "FocusSession": {
+      "title": "Focus Session",
+      "description": "A completed focus or break Pomodoro session.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique session ID matching the document ID.",
+          "maxLength": 128
+        },
+        "startedAt": {
+          "type": "number",
+          "description": "Unix epoch milliseconds when timer started."
+        },
+        "endedAt": {
+          "type": "number",
+          "description": "Unix epoch milliseconds when session ended."
+        },
+        "durationSeconds": {
+          "type": "number",
+          "description": "Session duration in seconds."
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Whether the session completed."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Session kind: focus or break.",
+          "pattern": "^(focus|break)$"
+        },
+        "drinkId": {
+          "type": "string",
+          "description": "Optional brewed café drink ID associated with this focus session.",
+          "pattern": "^(pour-over|espresso|matcha-latte|strawberry-milk|cold-brew|honey-cortado)$"
+        },
+        "taskIds": {
+          "type": "array",
+          "description": "IDs of todos completed during this session."
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Unix epoch milliseconds when record was last updated."
+        }
+      },
+      "required": ["id", "startedAt", "endedAt", "durationSeconds", "completed", "kind", "updatedAt"]
+    },
+    "DailySummary": {
+      "title": "Daily Summary",
+      "description": "Per-day aggregated focus metrics for long-term analytics scaling.",
+      "type": "object",
+      "properties": {
+        "dateKey": {
+          "type": "string",
+          "description": "Local calendar date key in YYYY-MM-DD format matching document ID.",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "focusSeconds": {
+          "type": "number",
+          "description": "Total focus seconds logged on this day."
+        },
+        "sessionCount": {
+          "type": "number",
+          "description": "Total completed focus sessions on this day."
+        },
+        "tasksCompleted": {
+          "type": "number",
+          "description": "Tasks completed on this day."
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Unix epoch milliseconds when summary was last updated."
+        }
+      },
+      "required": ["dateKey", "focusSeconds", "sessionCount", "tasksCompleted", "updatedAt"]
+    },
+    "UsageMetricsDaily": {
+      "title": "Daily Usage Metrics",
+      "description": "Private per-day product engagement rollup (visits, time per view, and feature usage counts) with zero PII.",
+      "type": "object",
+      "properties": {
+        "dateKey": {
+          "type": "string",
+          "description": "Local calendar date key in YYYY-MM-DD format matching document ID.",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "visits": {
+          "type": "number",
+          "description": "Number of site visits recorded on this day."
+        },
+        "totalActiveSeconds": {
+          "type": "number",
+          "description": "Total active foreground seconds spent in the app on this day."
+        },
+        "pageSeconds": {
+          "type": "object",
+          "description": "Map of allowlisted view keys (timer_idle, timer_focus, analytics, settings, tasks, brew_menu, loyalty_card, command_palette, profile, sign_in) to seconds spent."
+        },
+        "featureCounts": {
+          "type": "object",
+          "description": "Map of allowlisted feature event keys to usage counts."
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Unix epoch milliseconds when metrics were last updated."
+        }
+      },
+      "required": ["dateKey", "visits", "totalActiveSeconds", "pageSeconds", "featureCounts", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Private user profile, preferences, and lifetime stats (owner-only)."
+    },
+    "/users/{userId}/todos/{todoId}": {
+      "schema": "TodoItem",
+      "description": "Private tasks belonging to the user (owner-only)."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": "FocusSession",
+      "description": "Private completed focus and break sessions belonging to the user (owner-only)."
+    },
+    "/users/{userId}/dailySummaries/{dateKey}": {
+      "schema": "DailySummary",
+      "description": "Private daily aggregated focus summaries for scalable long-term analytics (owner-only)."
+    },
+    "/users/{userId}/usageMetrics/{dateKey}": {
+      "schema": "UsageMetricsDaily",
+      "description": "Private daily soft-launch usage metrics (visits, time on views, feature counts) belonging to the user (owner-only)."
+    }
+  }
+}

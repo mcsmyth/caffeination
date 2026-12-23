@@ -1,18 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import { getImageById, getCoffeeShopImageUrl } from '../../config/coffeeShopImages';
 import {
-  CUSTOM_SCENE_ID,
   getAmbientLightingEnabled,
   getSelectedCoffeeShopImageId,
   VISUAL_PREFS_CHANGED_EVENT,
 } from '../../utils/settingsUtils';
-import { getCachedCustomBackground } from '../../db/store';
 
 interface CoffeeMugProps {
   children?: React.ReactNode;
 }
 
-const getTimeOfDayTint = (hour: number): string => {
+export const getTimeOfDayTint = (hour: number): string => {
   if (hour >= 6 && hour < 12) {
     // Soft golden morning sunlight
     return 'radial-gradient(circle at top right, rgba(251, 191, 36, 0.22), rgba(0, 0, 0, 0.22))';
@@ -31,12 +29,6 @@ const getTimeOfDayTint = (hour: number): string => {
 
 export const resolveCoffeeShopBackgroundUrl = (): string => {
   const selectedImageId = getSelectedCoffeeShopImageId();
-  if (selectedImageId === CUSTOM_SCENE_ID) {
-    const custom = getCachedCustomBackground();
-    if (custom?.dataUrl) {
-      return custom.dataUrl;
-    }
-  }
   const selectedImage = getImageById(selectedImageId) ?? getImageById('coffee-shop-1');
   return selectedImage ? getCoffeeShopImageUrl(selectedImage.filename) : '';
 };
@@ -95,8 +87,15 @@ export const CoffeeMug: React.FC<CoffeeMugProps> = ({ children }) => {
           (e.target as HTMLImageElement).style.display = 'none';
         }}
       />
-      {/* Stronger gradient overlay for better text readability */}
-      <div className="absolute inset-0 bg-gradient-to-b from-black/30 via-black/20 to-black/40 pointer-events-none" />
+      {/* Single calibrated atmospheric scrim — keeps café art vivid while keeping central typography crisp */}
+      <div
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          background:
+            'radial-gradient(ellipse at center, rgba(0, 0, 0, 0.34) 0%, rgba(0, 0, 0, 0.16) 58%, rgba(0, 0, 0, 0.44) 100%)',
+        }}
+        aria-hidden="true"
+      />
 
       {/* Optional subtle Time-of-Day Ambient Lighting Tint */}
       {ambientLighting && (

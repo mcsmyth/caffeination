@@ -1,102 +1,238 @@
-export const MUSIC_MUTE_STORAGE_KEY = 'pomodoro_music_muted';
+export type CommandCategory =
+  | 'Timer'
+  | 'Tasks'
+  | 'Audio & Ambience'
+  | 'Appearance'
+  | 'Account'
+  | 'Navigation & Data';
 
-export interface PaletteSearchable {
+export interface PaletteCommand {
+  id: string;
   title: string;
-  description?: string;
-  group: string;
-  keywords: string[];
+  subtitle?: string;
+  category: CommandCategory;
+  keywords?: string[];
+  shortcut?: string;
+  badge?: string;
+  iconName:
+    | 'play'
+    | 'pause'
+    | 'reset'
+    | 'plus'
+    | 'check'
+    | 'clock'
+    | 'coffee'
+    | 'music'
+    | 'mute'
+    | 'skip'
+    | 'rain'
+    | 'vinyl'
+    | 'flame'
+    | 'sparkles'
+    | 'moon'
+    | 'sun'
+    | 'image'
+    | 'settings'
+    | 'analytics'
+    | 'keyboard'
+    | 'download'
+    | 'csv'
+    | 'task'
+    | 'list'
+    | 'trash'
+    | 'x'
+    | 'monitor'
+    | 'repeat'
+    | 'sunrise'
+    | 'user'
+    | 'cloud'
+    | 'login'
+    | 'logout';
+  onSelect: () => void;
 }
 
-export const isMacPlatform = (): boolean => {
-  if (typeof navigator === 'undefined') return false;
-  const platform = navigator.platform || '';
-  const ua = navigator.userAgent || '';
-  return /Mac|iPhone|iPad|iPod/.test(platform) || /Mac OS|iPhone|iPad/.test(ua);
-};
-
-export const getPaletteModifierLabel = (): string => (isMacPlatform() ? '⌘' : 'Ctrl');
-
-export const getPaletteToggleShortcutLabel = (): string =>
-  `${getPaletteModifierLabel()}+K`;
+export interface RankedCommand {
+  command: PaletteCommand;
+  score: number;
+  /** Matched character indices in command.title for visual highlighting */
+  titleMatchIndices: number[];
+}
 
 /**
- * Command+K on Mac, Ctrl+K elsewhere. Also accepts Ctrl+K on Mac so remote
- * keyboards and Playwright still open the palette.
+ * Computes fuzzy subsequence match indices for query inside target.
+ * Returns null if query is not a subsequence of target.
  */
-export const isCommandPaletteToggleEvent = (event: KeyboardEvent): boolean => {
-  if (event.altKey) return false;
-  if (!(event.metaKey || event.ctrlKey)) return false;
-  const key = event.key.toLowerCase();
-  return key === 'k' || event.code === 'KeyK';
+const fuzzySubsequenceIndices = (targetLower: string, queryLower: string): number[] | null => {
+  const indices: number[] = [];
+  let qi = 0;
+  for (let ti = 0; ti < targetLower.length && qi < queryLower.length; ti++) {
+    if (targetLower[ti] === queryLower[qi]) {
+      indices.push(ti);
+      qi++;
+    }
+  }
+  return qi === queryLower.length ? indices : null;
 };
-
-export const normalizeSearch = (value: string): string =>
-  value.trim().toLowerCase().replace(/\s+/g, ' ');
-
-export const commandMatchesQuery = (command: PaletteSearchable, query: string): boolean => {
-  const normalized = normalizeSearch(query);
-  if (!normalized) return true;
-  const haystack = [command.title, command.description ?? '', command.group, ...command.keywords]
-    .join(' ')
-    .toLowerCase();
-  return normalized.split(' ').every((token) => haystack.includes(token));
-};
-
-export const filterPaletteCommands = <T extends PaletteSearchable>(
-  commands: T[],
-  query: string
-): T[] => commands.filter((command) => commandMatchesQuery(command, query));
-
-export const wrapIndex = (index: number, delta: number, length: number): number => {
-  if (length <= 0) return 0;
-  return (index + delta + length) % length;
-};
-
-/** Integers 1–60 typed into the palette map to the existing custom-timer range. */
-export const parseCustomMinutesQuery = (query: string): number | null => {
-  const trimmed = query.trim();
-  if (!/^\d{1,2}$/.test(trimmed)) return null;
-  const minutes = parseInt(trimmed, 10);
-  if (minutes < 1 || minutes > 60) return null;
-  return minutes;
-};
-
-export type EmptyQueryTimerShortcut = 'toggle' | 'reset';
 
 /**
- * While the palette search is empty, Space and R control the timer without
- * requiring the user to arrow to those commands.
+ * Scores a single command against a normalized query string.
+ * Higher score = stronger match. Returns null if no match.
  */
-export const getEmptyQueryTimerShortcut = (
-  event: KeyboardEvent,
-  query: string
-): EmptyQueryTimerShortcut | null => {
-  if (normalizeSearch(query)) return null;
-  if (event.metaKey || event.ctrlKey || event.altKey) return null;
-  if (event.code === 'Space' || event.key === ' ') return 'toggle';
-  if (event.key.toLowerCase() === 'r') return 'reset';
+export const scoreCommand = (command: PaletteCommand, rawQuery: string): RankedCommand | null => {
+  const query = rawQuery.trim().toLowerCase();
+  if (!query) {
+    return { command, score: 0, titleMatchIndices: [] };
+  }
+
+  const titleLower = command.title.toLowerCase();
+  const subtitleLower = (command.subtitle ?? '').toLowerCase();
+  const categoryLower = command.category.toLowerCase();
+  const keywordsLower = (command.keywords ?? []).map((k) => k.toLowerCase());
+
+  // 1. Exact title match
+  if (titleLower === query) {
+    return {
+      command,
+      score: 1000,
+      titleMatchIndices: Array.from({ length: titleLower.length }, (_, i) => i),
+    };
+  }
+
+  // 2. Title prefix match (best for typeahead)
+  if (titleLower.startsWith(query)) {
+    return {
+      command,
+      score: 800 - (titleLower.length - query.length) * 0.5,
+      titleMatchIndices: Array.from({ length: query.length }, (_, i) => i),
+    };
+  }
+
+  // 3. Word-boundary substring match in title
+  const wordBoundaryIdx = titleLower.indexOf(` ${query}`);
+  if (wordBoundaryIdx !== -1) {
+    const start = wordBoundaryIdx + 1;
+    return {
+      command,
+      score: 650 - start,
+      titleMatchIndices: Array.from({ length: query.length }, (_, i) => start + i),
+    };
+  }
+
+  // 4. Anywhere substring match in title
+  const substrIdx = titleLower.indexOf(query);
+  if (substrIdx !== -1) {
+    return {
+      command,
+      score: 520 - substrIdx,
+      titleMatchIndices: Array.from({ length: query.length }, (_, i) => substrIdx + i),
+    };
+  }
+
+  // 5. Multi-word token match across title + subtitle + keywords + category
+  const tokens = query.split(/\s+/).filter(Boolean);
+  const combinedHaystack = `${titleLower} ${subtitleLower} ${categoryLower} ${keywordsLower.join(' ')}`;
+  if (tokens.length > 1 && tokens.every((tok) => combinedHaystack.includes(tok))) {
+    const indices: number[] = [];
+    tokens.forEach((tok) => {
+      const idx = titleLower.indexOf(tok);
+      if (idx !== -1) {
+        for (let i = 0; i < tok.length; i++) {
+          indices.push(idx + i);
+        }
+      }
+    });
+    const uniqueSorted = Array.from(new Set(indices)).sort((a, b) => a - b);
+    return {
+      command,
+      score: 480,
+      titleMatchIndices: uniqueSorted,
+    };
+  }
+
+  // 6. Keyword prefix or substring match
+  for (const kw of keywordsLower) {
+    if (kw.startsWith(query)) {
+      return { command, score: 420, titleMatchIndices: [] };
+    }
+    if (kw.includes(query)) {
+      return { command, score: 360, titleMatchIndices: [] };
+    }
+  }
+
+  // 7. Subtitle or category substring match
+  if (subtitleLower.includes(query)) {
+    return { command, score: 320, titleMatchIndices: [] };
+  }
+  if (categoryLower.includes(query)) {
+    return { command, score: 280, titleMatchIndices: [] };
+  }
+
+  // 8. Fuzzy subsequence match in title (e.g., "sb" -> "Short Break")
+  const fuzzyTitle = fuzzySubsequenceIndices(titleLower, query);
+  if (fuzzyTitle) {
+    // Prefer tighter clusters and word starts
+    const span = fuzzyTitle[fuzzyTitle.length - 1] - fuzzyTitle[0] + 1;
+    let boundaryBonus = 0;
+    for (const idx of fuzzyTitle) {
+      if (idx === 0 || titleLower[idx - 1] === ' ') {
+        boundaryBonus += 15;
+      }
+    }
+    return {
+      command,
+      score: Math.max(100, 240 + boundaryBonus - span),
+      titleMatchIndices: fuzzyTitle,
+    };
+  }
+
+  // 9. Fuzzy subsequence match in keywords
+  for (const kw of keywordsLower) {
+    if (fuzzySubsequenceIndices(kw, query)) {
+      return { command, score: 90, titleMatchIndices: [] };
+    }
+  }
+
   return null;
 };
 
-export const readMusicMuted = (): boolean => {
-  try {
-    return localStorage.getItem(MUSIC_MUTE_STORAGE_KEY) === 'true';
-  } catch {
-    return false;
+/**
+ * Filters and ranks commands for Spotlight-style typeahead search.
+ */
+export const filterAndRankCommands = (
+  commands: PaletteCommand[],
+  query: string
+): RankedCommand[] => {
+  const trimmed = query.trim();
+  if (!trimmed) {
+    return commands.map((command) => ({ command, score: 0, titleMatchIndices: [] }));
   }
+
+  const ranked: RankedCommand[] = [];
+  for (const command of commands) {
+    const match = scoreCommand(command, trimmed);
+    if (match) {
+      ranked.push(match);
+    }
+  }
+
+  return ranked.sort((a, b) => b.score - a.score);
 };
 
-export const setMusicMuted = (isMuted: boolean): void => {
-  try {
-    localStorage.setItem(MUSIC_MUTE_STORAGE_KEY, String(isMuted));
-  } catch {
-    // Ignore quota / private-mode failures; still broadcast so the UI can sync.
-  }
-  window.dispatchEvent(new CustomEvent('musicMuteToggled', { detail: { isMuted } }));
-};
+/**
+ * Computes an inline typeahead ghost completion suffix when the top result's
+ * title starts with the user's current query (case-insensitive).
+ */
+export const getTypeaheadCompletion = (
+  query: string,
+  topCommand: PaletteCommand | undefined
+): string => {
+  if (!query || !topCommand) return '';
+  const trimmedStart = query.trimStart();
+  if (!trimmedStart) return '';
 
-export const toggleMusicMuted = (): boolean => {
-  const next = !readMusicMuted();
-  setMusicMuted(next);
-  return next;
+  const title = topCommand.title;
+  if (title.toLowerCase().startsWith(trimmedStart.toLowerCase()) && title.length > trimmedStart.length) {
+    return title.slice(trimmedStart.length);
+  }
+  return '';
 };

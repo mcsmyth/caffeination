@@ -6,13 +6,8 @@ interface KeyboardShortcutsModalProps {
   onClose: () => void;
 }
 
-const isMac =
-  typeof navigator !== 'undefined' &&
-  (/Mac|iPhone|iPad|iPod/.test(navigator.platform || '') ||
-    /Mac OS|iPhone|iPad/.test(navigator.userAgent || ''));
-
 const SHORTCUTS: Array<{ keys: string[]; description: string }> = [
-  { keys: [isMac ? '⌘' : 'Ctrl', 'K'], description: 'Open or close the command palette' },
+  { keys: ['⌘', 'K'], description: 'Open Spotlight command search (Ctrl+K on Win/Linux)' },
   { keys: ['Space'], description: 'Start or pause timer' },
   { keys: ['R'], description: 'Reset current timer' },
   { keys: ['+'], description: 'Add 5 minutes to active session' },
@@ -21,7 +16,7 @@ const SHORTCUTS: Array<{ keys: string[]; description: string }> = [
   { keys: ['T'], description: 'Toggle task drawer (while running)' },
   { keys: ['S'], description: 'Open or close Settings' },
   { keys: ['?'], description: 'Show or hide this shortcuts guide' },
-  { keys: ['Esc'], description: 'Close active modal, palette, or panel' },
+  { keys: ['Esc'], description: 'Close active modal or panel' },
 ];
 
 export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({
@@ -87,7 +82,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({
           </div>
 
           <div className="px-6 py-3 bg-gray-50 dark:bg-gray-800/60 border-t border-gray-200 dark:border-gray-800 text-xs text-gray-500 dark:text-gray-400">
-            Shortcuts pause while typing in text fields, except {isMac ? '⌘' : 'Ctrl'}+K which still opens the palette. Inside the palette, arrows and Enter run a command; with an empty search, Space starts/pauses and R resets.
+            Shortcuts are automatically paused while typing in text fields.
           </div>
         </div>
       </div>

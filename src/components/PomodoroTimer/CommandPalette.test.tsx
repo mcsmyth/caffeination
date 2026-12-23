@@ -1,8 +1,9 @@
 import React, { act } from 'react';
 import { createRoot, Root } from 'react-dom/client';
-import { CommandPalette, PaletteCommand } from './CommandPalette';
+import { CommandPalette } from './CommandPalette';
+import { PaletteCommand } from '../../utils/commandPaletteUtils';
 
-describe('CommandPalette', () => {
+describe('CommandPalette interactive behavior', () => {
   let container: HTMLDivElement;
   let root: Root;
 
@@ -20,112 +21,120 @@ describe('CommandPalette', () => {
     container.remove();
   });
 
-  const renderPalette = (overrides?: {
-    query?: string;
-    onClose?: () => void;
-    onToggleTimer?: () => void;
-    onResetTimer?: () => void;
-    commands?: PaletteCommand[];
-  }) => {
-    const ran: string[] = [];
-    const commands: PaletteCommand[] =
-      overrides?.commands ??
-      [
-        {
-          id: 'start',
-          title: 'Start timer',
-          group: 'Timer',
-          keywords: ['play'],
-          run: () => ran.push('start'),
-        },
-        {
-          id: 'reset',
-          title: 'Reset timer',
-          group: 'Timer',
-          keywords: ['restart'],
-          run: () => ran.push('reset'),
-        },
-        {
-          id: 'analytics',
-          title: 'Open analytics',
-          group: 'App',
-          keywords: ['stats'],
-          run: () => ran.push('analytics'),
-        },
-      ];
-
-    const props = {
-      isOpen: true,
-      commands,
-      query: overrides?.query ?? '',
-      onQueryChange: jest.fn(),
-      onClose: overrides?.onClose ?? jest.fn(),
-      onToggleTimer: overrides?.onToggleTimer ?? jest.fn(),
-      onResetTimer: overrides?.onResetTimer ?? jest.fn(),
-    };
-
-    act(() => {
-      root.render(React.createElement(CommandPalette, props));
-    });
-
-    return { ran, props };
+  const setInputValue = (input: HTMLInputElement, value: string) => {
+    const nativeSetter = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      'value'
+    )?.set;
+    nativeSetter?.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
   };
 
-  it('renders searchable commands when open', () => {
-    renderPalette();
-    expect(container.querySelector('[data-testid="command-palette"]')).not.toBeNull();
-    expect(container.textContent).toContain('Start timer');
-    expect(container.textContent).toContain('Open analytics');
-  });
+  it('filters commands with typeahead, autocompletes on Tab, and executes on Enter', () => {
+    let executed = '';
+    let closed = false;
 
-  it('filters commands from the current query', () => {
-    renderPalette({ query: 'analytics' });
-    expect(container.textContent).toContain('Open analytics');
-    expect(container.textContent).not.toContain('Start timer');
-  });
-
-  it('runs the selected command on Enter after arrow navigation', () => {
-    const { ran } = renderPalette();
-    const dialog = container.querySelector('[data-testid="command-palette"]') as HTMLElement;
-
-    act(() => {
-      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
-    });
-    act(() => {
-      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    });
-
-    expect(ran).toEqual(['reset']);
-  });
-
-  it('closes on Escape', () => {
-    const onClose = jest.fn();
-    renderPalette({ onClose });
-    const dialog = container.querySelector('[data-testid="command-palette"]') as HTMLElement;
+    const commands: PaletteCommand[] = [
+      {
+        id: 'pomodoro',
+        title: 'Pomodoro (25 min)',
+        category: 'Timer',
+        iconName: 'coffee',
+        onSelect: () => {
+          executed = 'pomodoro';
+        },
+      },
+      {
+        id: 'short-break',
+        title: 'Short Break (5 min)',
+        category: 'Timer',
+        iconName: 'clock',
+        onSelect: () => {
+          executed = 'short-break';
+        },
+      },
+    ];
 
     act(() => {
-      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    });
-
-    expect(onClose).toHaveBeenCalled();
-  });
-
-  it('starts or resets the timer from empty-query shortcuts', () => {
-    const onToggleTimer = jest.fn();
-    const onResetTimer = jest.fn();
-    renderPalette({ onToggleTimer, onResetTimer });
-    const dialog = container.querySelector('[data-testid="command-palette"]') as HTMLElement;
-
-    act(() => {
-      dialog.dispatchEvent(
-        new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true })
+      root.render(
+        <CommandPalette
+          isOpen={true}
+          onClose={() => {
+            closed = true;
+          }}
+          commands={commands}
+        />
       );
     });
+
+    const input = container.querySelector('input[role="combobox"]') as HTMLInputElement;
+    expect(input).not.toBeNull();
+
+    // Type prefix "sho"
     act(() => {
-      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+      setInputValue(input, 'sho');
     });
 
-    expect(onToggleTimer).toHaveBeenCalled();
-    expect(onResetTimer).toHaveBeenCalled();
+    // Ghost text should show remaining suffix "rt Break (5 min)"
+    expect(container.textContent).toContain('rt Break (5 min)');
+
+    // Press Tab to accept inline typeahead completion
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    });
+    expect(input.value).toBe('Short Break (5 min)');
+
+    // Press Enter to run command and close palette
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(executed).toBe('short-break');
+    expect(closed).toBe(true);
+  });
+
+  it('supports arrow navigation and quick-adding a task from search query', () => {
+    let addedTask = '';
+    let closed = false;
+
+    const commands: PaletteCommand[] = [
+      {
+        id: 'settings',
+        title: 'Open Settings',
+        category: 'Navigation & Data',
+        iconName: 'settings',
+        onSelect: () => {},
+      },
+    ];
+
+    act(() => {
+      root.render(
+        <CommandPalette
+          isOpen={true}
+          onClose={() => {
+            closed = true;
+          }}
+          commands={commands}
+          onQuickAddTask={(text) => {
+            addedTask = text;
+          }}
+        />
+      );
+    });
+
+    const input = container.querySelector('input[role="combobox"]') as HTMLInputElement;
+
+    act(() => {
+      setInputValue(input, 'Buy espresso beans');
+    });
+
+    // Quick-add option should be the active result when no command matches
+    expect(container.textContent).toContain('Add task "Buy espresso beans"');
+
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+
+    expect(addedTask).toBe('Buy espresso beans');
+    expect(closed).toBe(true);
   });
 });

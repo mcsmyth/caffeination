@@ -293,37 +293,36 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ isRunning, sessionId, 
   const currentSong = MUSIC_PLAYLIST[currentSongIndex];
   const showPlaylistControls = MUSIC_PLAYLIST.length > 1;
 
-  // Compact mode - matches TimerControls button style
+  // Compact mode - Apple HIG vibrancy glass secondary controls (48pt)
   if (compact) {
     return (
-      <div className="flex items-center gap-3">
-        {/* Mute/Unmute button - matches timer control button style */}
+      <div className="flex items-center gap-2.5">
         <button
+          type="button"
           onClick={toggleMute}
-          className={`flex items-center justify-center gap-2 w-14 h-14 rounded-full transition-all duration-200 shadow-xl hover:scale-110 focus:outline-none focus:ring-2 focus:ring-white/50 ${
-            isMuted || hasError
-              ? 'bg-black/80 hover:bg-black/90 text-white'
-              : 'bg-blue-500/90 hover:bg-blue-600/90 text-white'
+          className={`flex items-center justify-center w-12 h-12 rounded-full hig-glass-interactive focus:outline-none focus:ring-2 focus:ring-amber-400/75 ${
+            isMuted || hasError ? 'text-white/55 hover:text-white/85' : 'text-amber-300'
           }`}
           aria-label={isMuted ? 'Unmute music' : 'Mute music'}
-          title={hasError ? 'Music track not available' : (isMuted ? 'Unmute music' : 'Mute music') + (currentSong ? ` - ${currentSong.title || currentSong.filename}` : '')}
+          title={
+            hasError
+              ? 'Music track not available'
+              : (isMuted ? 'Unmute music (M)' : 'Mute music (M)') +
+                (currentSong ? ` — ${currentSong.title || currentSong.filename}` : '')
+          }
         >
-          {isMuted || hasError ? (
-            <VolumeX size={24} />
-          ) : (
-            <Volume2 size={24} />
-          )}
+          {isMuted || hasError ? <VolumeX size={19} /> : <Volume2 size={19} />}
         </button>
 
-        {/* Skip button - only show if there are multiple songs */}
         {showPlaylistControls && !hasError && (
           <button
+            type="button"
             onClick={skipToNextSong}
-            className="flex items-center justify-center gap-2 w-14 h-14 rounded-full bg-black/80 hover:bg-black/90 text-white transition-all duration-200 shadow-xl hover:scale-110 focus:outline-none focus:ring-2 focus:ring-white/50"
+            className="flex items-center justify-center w-12 h-12 rounded-full hig-glass-interactive text-white/85 hover:text-white focus:outline-none focus:ring-2 focus:ring-amber-400/75"
             aria-label="Skip to next song"
-            title={`Skip to next song${currentSong ? ` - Currently: ${currentSong.title || currentSong.filename} (${currentSongIndex + 1}/${MUSIC_PLAYLIST.length})` : ''}`}
+            title={`Next track (N)${currentSong ? ` — ${currentSong.title || currentSong.filename} (${currentSongIndex + 1}/${MUSIC_PLAYLIST.length})` : ''}`}
           >
-            <SkipForward size={24} />
+            <SkipForward size={19} />
           </button>
         )}
       </div>

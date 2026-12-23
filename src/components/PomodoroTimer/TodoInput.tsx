@@ -1,5 +1,6 @@
 import React, { useState, KeyboardEvent } from 'react';
 import { Plus } from 'lucide-react';
+import { parseTaskQuickInput } from '../../utils/taskTextUtils';
 
 interface TodoInputProps {
   onAddTodo: (text: string, timeEstimateMinutes?: number) => void;
@@ -27,8 +28,11 @@ export const TodoInput: React.FC<TodoInputProps> = ({ onAddTodo, disabled = fals
     const trimmed = inputValue.trim();
     if (trimmed.length === 0) return;
 
-    const text = trimmed.length > MAX_TODO_LENGTH ? trimmed.substring(0, MAX_TODO_LENGTH) : trimmed;
-    onAddTodo(text, estimate > 0 ? estimate : undefined);
+    const parsed = estimate > 0 ? { text: trimmed, estimateMinutes: estimate } : parseTaskQuickInput(trimmed);
+    const text =
+      parsed.text.length > MAX_TODO_LENGTH ? parsed.text.substring(0, MAX_TODO_LENGTH) : parsed.text;
+    if (!text) return;
+    onAddTodo(text, parsed.estimateMinutes);
 
     setInputValue('');
     setEstimate(0);
@@ -54,13 +58,13 @@ export const TodoInput: React.FC<TodoInputProps> = ({ onAddTodo, disabled = fals
           value={inputValue}
           onChange={(e) => setInputValue(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Add a new task..."
+          placeholder="Add task (e.g. Review PR #412 30m #pr)..."
           disabled={disabled}
           maxLength={MAX_TODO_LENGTH}
-          className="flex-1 min-w-0 px-4 py-2 border border-white/30 rounded-lg
-                     bg-white/90 dark:bg-gray-800/90 backdrop-blur-sm
-                     text-gray-900 dark:text-gray-100
-                     focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent
+          className="flex-1 min-w-0 px-3.5 py-2.5 border border-white/25 rounded-xl
+                     bg-white/95 dark:bg-gray-800/90 backdrop-blur-sm
+                     text-sm text-gray-900 dark:text-gray-100
+                     focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-transparent
                      disabled:opacity-50 disabled:cursor-not-allowed
                      placeholder-gray-500 dark:placeholder-gray-400 shadow-lg"
           aria-label="Add a new task"

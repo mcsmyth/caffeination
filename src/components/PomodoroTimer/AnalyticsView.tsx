@@ -24,26 +24,46 @@ import { getStreakData, StreakData } from '../../utils/streakUtils';
 import { getDailyGoalMinutes, GOAL_UPDATED_EVENT } from '../../utils/goalsUtils';
 import { deleteSession, SESSIONS_UPDATED_EVENT } from '../../db/store';
 import {
+  Activity,
   ArrowLeft,
   BarChart3,
   Calendar,
+  Check,
+  ClipboardCopy,
   Clock,
   CheckCircle2,
   Coffee,
   Download,
+  Eye,
   Flame,
   History,
   Hourglass,
+  Layers,
+  MousePointerClick,
   Sun,
+  Terminal,
   Trash2,
 } from 'lucide-react';
 import { resolveCoffeeShopBackgroundUrl } from './CoffeeMug';
 import { downloadSessionsCsv } from '../../utils/dataPortabilityUtils';
+import { copyStandupToClipboard } from '../../utils/standupUtils';
+import {
+  AggregatedLaunchMetrics,
+  downloadLaunchMetricsJson,
+  flushActivePageTime,
+  getAggregatedLaunchMetrics,
+  isMetricsEnabled,
+  METRICS_UPDATED_EVENT,
+  trackFeatureUsage,
+} from '../../utils/metricsUtils';
 
-type ViewType = 'sessions' | 'task' | 'day' | 'week' | 'month';
+export type AnalyticsViewTab = 'sessions' | 'task' | 'day' | 'week' | 'month' | 'metrics';
+
+const CLOUD_LOGGING_QUERY = 'jsonPayload.logType="caffeination_metric"';
 
 interface AnalyticsViewProps {
   onBack: () => void;
+  initialTab?: AnalyticsViewTab;
 }
 
 const HEATMAP_COLORS: Record<HeatmapCell['level'], string> = {
@@ -54,8 +74,11 @@ const HEATMAP_COLORS: Record<HeatmapCell['level'], string> = {
   4: 'bg-emerald-500 dark:bg-emerald-500',
 };
 
-export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onBack }) => {
-  const [currentView, setCurrentView] = useState<ViewType>('sessions');
+export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
+  onBack,
+  initialTab = 'sessions',
+}) => {
+  const [currentView, setCurrentView] = useState<AnalyticsViewTab>(initialTab);
   const [taskData, setTaskData] = useState<TaskAnalytics[]>([]);
   const [dayData, setDayData] = useState<DayAnalytics[]>([]);
   const [weekData, setWeekData] = useState<WeekAnalytics[]>([]);
@@ -68,6 +91,33 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onBack }) => {
   const [streak, setStreak] = useState<StreakData>(() => getStreakData());
   const [dailyGoalMinutes, setDailyGoalMinutes] = useState<number>(() => getDailyGoalMinutes());
   const [imagePath, setImagePath] = useState<string>(resolveCoffeeShopBackgroundUrl);
+  const [standupCopied, setStandupCopied] = useState<boolean>(false);
+  const [launchMetrics, setLaunchMetrics] = useState<AggregatedLaunchMetrics>(() =>
+    getAggregatedLaunchMetrics(14)
+  );
+  const [metricsEnabled, setMetricsEnabledState] = useState<boolean>(() => isMetricsEnabled());
+  const [queryCopied, setQueryCopied] = useState<boolean>(false);
+
+  useEffect(() => {
+    setCurrentView(initialTab);
+  }, [initialTab]);
+
+  const handleCopyStandup = async () => {
+    const res = await copyStandupToClipboard();
+    if (res.copied) {
+      trackFeatureUsage('standup_copy');
+      setStandupCopied(true);
+      setTimeout(() => setStandupCopied(false), 2200);
+    }
+  };
+
+  const handleCopyLogQuery = async () => {
+    try {
+      await navigator.clipboard.writeText(CLOUD_LOGGING_QUERY);
+      setQueryCopied(true);
+      setTimeout(() => setQueryCopied(false), 2000);
+    } catch {}
+  };
 
   const refreshData = useCallback(() => {
     const goalMins = getDailyGoalMinutes();
@@ -82,6 +132,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onBack }) => {
     setInsights(getFocusInsights());
     setSessionHistory(getSessionHistory());
     setStreak(getStreakData());
+    setLaunchMetrics(getAggregatedLaunchMetrics(14));
+    setMetricsEnabledState(isMetricsEnabled());
   }, []);
 
   useEffect(() => {
@@ -94,13 +146,23 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onBack }) => {
     window.addEventListener('todosUpdated', handleDataUpdated as EventListener);
     window.addEventListener(SESSIONS_UPDATED_EVENT, handleDataUpdated as EventListener);
     window.addEventListener(GOAL_UPDATED_EVENT, handleDataUpdated as EventListener);
+    window.addEventListener(METRICS_UPDATED_EVENT, handleDataUpdated as EventListener);
 
     return () => {
       window.removeEventListener('todosUpdated', handleDataUpdated as EventListener);
       window.removeEventListener(SESSIONS_UPDATED_EVENT, handleDataUpdated as EventListener);
       window.removeEventListener(GOAL_UPDATED_EVENT, handleDataUpdated as EventListener);
+      window.removeEventListener(METRICS_UPDATED_EVENT, handleDataUpdated as EventListener);
     };
   }, [refreshData]);
+
+  // Flush active foreground time when switching onto Launch Metrics so numbers are up to the second
+  useEffect(() => {
+    if (currentView === 'metrics') {
+      flushActivePageTime();
+      setLaunchMetrics(getAggregatedLaunchMetrics(14));
+    }
+  }, [currentView]);
 
   // Load selected image from settings (including custom uploads)
   useEffect(() => {
@@ -495,12 +557,287 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onBack }) => {
     );
   };
 
+  const renderLaunchMetricsView = () => {
+    const totalFeatureEvents = launchMetrics.featureBreakdown.reduce((sum, f) => sum + f.count, 0);
+    const maxDailyVisits = Math.max(...launchMetrics.dailyTrend.map((d) => d.visits), 1);
+
+    return (
+      <div className="space-y-6">
+        {/* Status Banner + Export */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-gray-200 dark:border-gray-700/80">
+          <div>
+            <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 flex items-center gap-2">
+              <Activity className="w-5 h-5 text-amber-500" />
+              Soft-Launch Usage Metrics (Last 14 Days)
+            </h3>
+            <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+              {metricsEnabled
+                ? 'Tracking anonymous site visits, foreground time per view, and feature adoption.'
+                : 'Metrics collection is paused in Settings → Account → Privacy & Usage Metrics.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={downloadLaunchMetricsJson}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100 border border-gray-200 dark:border-gray-700 transition-colors"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export Metrics JSON
+          </button>
+        </div>
+
+        {/* 4 Soft-Launch KPI Cards */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="bg-gray-50 dark:bg-gray-800/80 rounded-xl p-4 border border-gray-200/80 dark:border-gray-700/80">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-gray-500 dark:text-gray-400">
+              <Eye className="w-3.5 h-3.5 text-blue-500" />
+              Site Visits (14d)
+            </div>
+            <div className="text-2xl font-bold text-gray-900 dark:text-gray-100 mt-1 tabular-nums">
+              {launchMetrics.totalVisits}
+            </div>
+            <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 tabular-nums">
+              {launchMetrics.todayVisits} today · {launchMetrics.daysTracked} active day
+              {launchMetrics.daysTracked === 1 ? '' : 's'}
+            </div>
+          </div>
+
+          <div className="bg-gray-50 dark:bg-gray-800/80 rounded-xl p-4 border border-gray-200/80 dark:border-gray-700/80">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-gray-500 dark:text-gray-400">
+              <Clock className="w-3.5 h-3.5 text-amber-500" />
+              Active Time on App
+            </div>
+            <div className="text-2xl font-bold text-gray-900 dark:text-gray-100 mt-1 tabular-nums">
+              {launchMetrics.totalActiveSeconds > 0
+                ? formatTimeSpent(launchMetrics.totalActiveSeconds)
+                : '0m'}
+            </div>
+            <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+              Foreground tab time only
+            </div>
+          </div>
+
+          <div className="bg-gray-50 dark:bg-gray-800/80 rounded-xl p-4 border border-gray-200/80 dark:border-gray-700/80">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-gray-500 dark:text-gray-400">
+              <Layers className="w-3.5 h-3.5 text-emerald-500" />
+              Avg Visit Duration
+            </div>
+            <div className="text-2xl font-bold text-gray-900 dark:text-gray-100 mt-1 tabular-nums">
+              {launchMetrics.avgVisitSeconds > 0
+                ? formatTimeSpent(launchMetrics.avgVisitSeconds)
+                : '—'}
+            </div>
+            <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+              30m session window
+            </div>
+          </div>
+
+          <div className="bg-gray-50 dark:bg-gray-800/80 rounded-xl p-4 border border-gray-200/80 dark:border-gray-700/80">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-gray-500 dark:text-gray-400">
+              <MousePointerClick className="w-3.5 h-3.5 text-purple-500" />
+              Feature Events
+            </div>
+            <div className="text-2xl font-bold text-gray-900 dark:text-gray-100 mt-1 tabular-nums">
+              {totalFeatureEvents}
+            </div>
+            <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 tabular-nums">
+              {launchMetrics.featureBreakdown.length} distinct feature
+              {launchMetrics.featureBreakdown.length === 1 ? '' : 's'} used
+            </div>
+          </div>
+        </div>
+
+        {/* 14-Day Site Visits Strip */}
+        <div className="bg-gray-50 dark:bg-gray-800/70 rounded-xl p-4 border border-gray-200/80 dark:border-gray-700/80">
+          <div className="flex items-center justify-between mb-3">
+            <h4 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
+              Daily Site Visits (14d)
+            </h4>
+            <span className="text-xs text-gray-500 dark:text-gray-400">
+              Your device + synced private rollups
+            </span>
+          </div>
+          <div className="h-24 flex items-end gap-1.5">
+            {launchMetrics.dailyTrend.map((point) => {
+              const heightPct =
+                point.visits > 0
+                  ? Math.max(12, Math.round((point.visits / maxDailyVisits) * 100))
+                  : 4;
+              return (
+                <div
+                  key={point.dateKey}
+                  className="flex-1 h-full flex flex-col justify-end items-center group"
+                  title={`${formatDateDisplay(point.dateKey)}: ${point.visits} visit${point.visits === 1 ? '' : 's'} · ${formatTimeSpent(point.activeSeconds)} active`}
+                >
+                  <div
+                    className={`w-full rounded-t-md transition-all ${
+                      point.visits > 0
+                        ? 'bg-blue-500 group-hover:bg-blue-400'
+                        : 'bg-gray-200 dark:bg-gray-700/70'
+                    }`}
+                    style={{ height: `${heightPct}%` }}
+                  />
+                </div>
+              );
+            })}
+          </div>
+          <div className="flex justify-between text-[11px] text-gray-500 dark:text-gray-400 mt-2">
+            <span>{formatDateDisplay(launchMetrics.dailyTrend[0]?.dateKey ?? '')}</span>
+            <span>Today</span>
+          </div>
+        </div>
+
+        {/* Two-Column Breakdown: Time on Pages + Features Used */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Time on Pages / Views */}
+          <div className="bg-gray-50 dark:bg-gray-800/70 rounded-xl p-4 border border-gray-200/80 dark:border-gray-700/80">
+            <h4 className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-3">
+              Time on Pages &amp; Views
+            </h4>
+            {launchMetrics.pageBreakdown.length === 0 ? (
+              <p className="text-xs text-gray-500 dark:text-gray-400 py-6 text-center">
+                Foreground view durations will appear here as you navigate Caffeination.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {launchMetrics.pageBreakdown.map((item) => (
+                  <div key={item.page}>
+                    <div className="flex items-center justify-between text-xs mb-1">
+                      <span className="font-medium text-gray-800 dark:text-gray-200">
+                        {item.label}
+                      </span>
+                      <span className="text-gray-500 dark:text-gray-400 tabular-nums">
+                        {formatTimeSpent(item.seconds)} ({item.pct}%)
+                      </span>
+                    </div>
+                    <div className="h-2 w-full bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-amber-500 transition-all duration-300"
+                        style={{ width: `${Math.max(4, item.pct)}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Features Used */}
+          <div className="bg-gray-50 dark:bg-gray-800/70 rounded-xl p-4 border border-gray-200/80 dark:border-gray-700/80">
+            <h4 className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-3">
+              Features Used
+            </h4>
+            {launchMetrics.featureBreakdown.length === 0 ? (
+              <p className="text-xs text-gray-500 dark:text-gray-400 py-6 text-center">
+                Feature adoption counts (timer starts, presets, ⌘K, tasks, PiP, standup) will appear
+                here.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {launchMetrics.featureBreakdown.map((item) => (
+                  <div key={item.feature}>
+                    <div className="flex items-center justify-between text-xs mb-1">
+                      <span className="font-medium text-gray-800 dark:text-gray-200">
+                        {item.label}
+                      </span>
+                      <span className="text-gray-500 dark:text-gray-400 tabular-nums">
+                        {item.count} ({item.pct}%)
+                      </span>
+                    </div>
+                    <div className="h-2 w-full bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                        style={{ width: `${Math.max(4, item.pct)}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Cohort & Sign-In Conversion Summary Strip */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="bg-gray-50 dark:bg-gray-800/70 rounded-xl p-3.5 border border-gray-200/80 dark:border-gray-700/80 flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold text-gray-800 dark:text-gray-200">
+                Visitor Retention Cohort
+              </p>
+              <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
+                First seen {formatDateDisplay(launchMetrics.cohort.firstVisitDateKey)}
+              </p>
+            </div>
+            <span
+              className={`px-2.5 py-1 rounded-full text-xs font-semibold tabular-nums ${
+                launchMetrics.cohort.isReturning
+                  ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300'
+              }`}
+            >
+              {launchMetrics.cohort.isReturning
+                ? `Returning · Day ${launchMetrics.cohort.daysSinceFirstVisit}`
+                : 'New · Day 0'}
+            </span>
+          </div>
+
+          <div className="bg-gray-50 dark:bg-gray-800/70 rounded-xl p-3.5 border border-gray-200/80 dark:border-gray-700/80 flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold text-gray-800 dark:text-gray-200">
+                Sign-In Funnel (14d)
+              </p>
+              <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5 tabular-nums">
+                {launchMetrics.signInFunnel.prompts} prompt
+                {launchMetrics.signInFunnel.prompts === 1 ? '' : 's'} →{' '}
+                {launchMetrics.signInFunnel.completions} sign-in
+                {launchMetrics.signInFunnel.completions === 1 ? '' : 's'}
+              </p>
+            </div>
+            <span className="px-2.5 py-1 rounded-full text-xs font-semibold tabular-nums bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300">
+              {launchMetrics.signInFunnel.conversionRatePct !== null
+                ? `${launchMetrics.signInFunnel.conversionRatePct}% conv.`
+                : '—'}
+            </span>
+          </div>
+        </div>
+
+        {/* All-Visitors Aggregate Telemetry Note (Cloud Run -> Cloud Logging) */}
+        <div className="rounded-xl bg-gray-900 text-gray-100 p-4 border border-gray-700/80 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
+              <Terminal className="w-4 h-4" />
+              All-Visitors Soft-Launch Streams (Cloud Logging)
+            </div>
+            <button
+              type="button"
+              onClick={handleCopyLogQuery}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium bg-white/10 hover:bg-white/20 text-white transition-colors"
+            >
+              {queryCopied ? <Check className="w-3 h-3 text-emerald-400" /> : <ClipboardCopy className="w-3 h-3" />}
+              {queryCopied ? 'Copied Query' : 'Copy Log Filter'}
+            </button>
+          </div>
+          <p className="text-xs text-gray-300 leading-relaxed">
+            Visits (with <code className="text-amber-200">isReturning</code> &amp;{' '}
+            <code className="text-amber-200">daysSinceFirstVisit</code>), view durations, sign-in
+            conversion (<code className="text-amber-200">source</code>), feedback, and iOS waitlist
+            signups stream to Cloud Logging:
+          </p>
+          <pre className="text-xs font-mono bg-black/50 text-emerald-300 px-3 py-2 rounded-lg overflow-x-auto">
+            {`${CLOUD_LOGGING_QUERY}\njsonPayload.logType=("caffeination_feedback" OR "caffeination_ios_waitlist")`}
+          </pre>
+        </div>
+      </div>
+    );
+  };
+
   const tabs = [
-    { id: 'sessions' as ViewType, label: 'Sessions', icon: History },
-    { id: 'task' as ViewType, label: 'Per Task', icon: CheckCircle2 },
-    { id: 'day' as ViewType, label: 'Day', icon: Calendar },
-    { id: 'week' as ViewType, label: 'Week', icon: Calendar },
-    { id: 'month' as ViewType, label: 'Month', icon: Calendar },
+    { id: 'sessions' as AnalyticsViewTab, label: 'Sessions', icon: History },
+    { id: 'task' as AnalyticsViewTab, label: 'Per Task', icon: CheckCircle2 },
+    { id: 'day' as AnalyticsViewTab, label: 'Day', icon: Calendar },
+    { id: 'week' as AnalyticsViewTab, label: 'Week', icon: Calendar },
+    { id: 'month' as AnalyticsViewTab, label: 'Month', icon: Calendar },
+    { id: 'metrics' as AnalyticsViewTab, label: 'Launch Metrics', icon: Activity },
   ];
 
   return (
@@ -539,16 +876,29 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onBack }) => {
               <span>Back to Timer</span>
             </button>
 
-            <button
-              type="button"
-              onClick={downloadSessionsCsv}
-              className="flex items-center gap-2 text-white hover:text-white/90 transition-colors drop-shadow-lg backdrop-blur-sm bg-black/40 hover:bg-black/55 px-4 py-2 rounded-lg border border-white/30 text-sm font-medium"
-              style={{ textShadow: '0 2px 8px rgba(0, 0, 0, 0.7)' }}
-              aria-label="Export sessions as CSV"
-            >
-              <Download className="w-4 h-4" />
-              <span>Export CSV</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCopyStandup}
+                className="flex items-center gap-2 text-white hover:text-white/90 transition-colors drop-shadow-lg backdrop-blur-sm bg-amber-500/85 hover:bg-amber-500 px-4 py-2 rounded-lg border border-amber-300/40 text-sm font-medium"
+                style={{ textShadow: '0 1px 6px rgba(0, 0, 0, 0.4)' }}
+                aria-label="Copy daily standup summary as Markdown"
+              >
+                {standupCopied ? <Check className="w-4 h-4" /> : <ClipboardCopy className="w-4 h-4" />}
+                <span>{standupCopied ? 'Standup Copied!' : 'Copy Standup'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={downloadSessionsCsv}
+                className="flex items-center gap-2 text-white hover:text-white/90 transition-colors drop-shadow-lg backdrop-blur-sm bg-black/40 hover:bg-black/55 px-4 py-2 rounded-lg border border-white/30 text-sm font-medium"
+                style={{ textShadow: '0 2px 8px rgba(0, 0, 0, 0.7)' }}
+                aria-label="Export sessions as CSV"
+              >
+                <Download className="w-4 h-4" />
+                <span>Export CSV</span>
+              </button>
+            </div>
           </div>
 
           <div className="flex items-center gap-3 mb-1">
@@ -781,6 +1131,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onBack }) => {
           {currentView === 'day' && renderDayView()}
           {currentView === 'week' && renderWeekView()}
           {currentView === 'month' && renderMonthView()}
+          {currentView === 'metrics' && renderLaunchMetricsView()}
         </div>
       </div>
     </div>
