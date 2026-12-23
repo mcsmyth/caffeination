@@ -23,6 +23,7 @@ export interface TodoItem {
   text: string;            // Task description
   completed: boolean;      // Completion status
   createdAt: number;       // Timestamp when created
+  updatedAt?: number;      // Timestamp when last modified (cloud sync)
   completedAt?: number;    // Timestamp when completed (optional)
   order: number;           // Display order
   sessionId?: number;      // Timer session when task was completed
@@ -65,12 +66,14 @@ export const generateTodoId = (): string => {
  * @returns New TodoItem object
  */
 export const createTodo = (text: string, timeEstimateMinutes?: number): TodoItem => {
+  const now = Date.now();
   return {
     id: generateTodoId(),
     text: text.trim(),
     completed: false,
-    createdAt: Date.now(),
-    order: Date.now(), // Use timestamp for simple ordering
+    createdAt: now,
+    updatedAt: now,
+    order: now, // Use timestamp for simple ordering
     timeEstimateMinutes:
       timeEstimateMinutes && timeEstimateMinutes > 0 ? timeEstimateMinutes : undefined,
     minutesAccumulated: 0,

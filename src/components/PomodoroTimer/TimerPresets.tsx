@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { Lock } from 'lucide-react';
 import { DEFAULT_PRESETS_MINUTES, minutesToSeconds, secondsToMinutes, SessionKind } from '../../utils/timerUtils';
 
 interface TimerPresetsProps {
@@ -7,6 +8,8 @@ interface TimerPresetsProps {
   onSelectPreset: (seconds: number, kind?: SessionKind) => void;
   onSetCustomTime: (seconds: number) => void;
   customTime: number; // in seconds
+  customTimeLocked?: boolean;
+  onRequestSignIn?: () => void;
 }
 
 export const TimerPresets: React.FC<TimerPresetsProps> = ({ 
@@ -15,6 +18,8 @@ export const TimerPresets: React.FC<TimerPresetsProps> = ({
   onSelectPreset,
   onSetCustomTime,
   customTime,
+  customTimeLocked = false,
+  onRequestSignIn,
 }) => {
   const [isEditingCustom, setIsEditingCustom] = useState(false);
   const [customMinutes, setCustomMinutes] = useState<number>(secondsToMinutes(customTime));
@@ -23,6 +28,12 @@ export const TimerPresets: React.FC<TimerPresetsProps> = ({
   useEffect(() => {
     setCustomMinutes(secondsToMinutes(customTime));
   }, [customTime]);
+
+  useEffect(() => {
+    if (customTimeLocked && isEditingCustom) {
+      setIsEditingCustom(false);
+    }
+  }, [customTimeLocked, isEditingCustom]);
 
   useEffect(() => {
     if (isEditingCustom && inputRef.current) {
@@ -39,6 +50,10 @@ export const TimerPresets: React.FC<TimerPresetsProps> = ({
   ];
 
   const handleCustomClick = () => {
+    if (customTimeLocked) {
+      onRequestSignIn?.();
+      return;
+    }
     if (!isEditingCustom) {
       // First select the custom time, then enter edit mode
       const seconds = minutesToSeconds(customMinutes);
@@ -88,7 +103,7 @@ export const TimerPresets: React.FC<TimerPresetsProps> = ({
     selectedTime === minutesToSeconds(preset.minutes) &&
     (selectedKind === undefined || selectedKind === preset.kind);
 
-  const isCustomSelected = selectedTime === customTime && !presets.some(matchesPreset);
+  const isCustomSelected = !customTimeLocked && selectedTime === customTime && !presets.some(matchesPreset);
 
   return (
     <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mt-6">
@@ -118,16 +133,18 @@ export const TimerPresets: React.FC<TimerPresetsProps> = ({
         );
       })}
       
-      {/* Custom Timer Button */}
+      {/* Custom Timer Button (grayed out & locked when logged out) */}
       <div
-        className={`px-4 py-3 rounded-lg text-white font-semibold transition-all duration-200 shadow-lg backdrop-blur-sm ${
-          isCustomSelected
-            ? 'bg-teal-500 ring-4 ring-offset-2 ring-offset-white/50 dark:ring-offset-black/50 ring-white/50 scale-105 opacity-100'
-            : 'bg-teal-500 hover:bg-teal-600 opacity-90 hover:opacity-100'
+        className={`px-4 py-3 rounded-lg font-semibold transition-all duration-200 shadow-lg backdrop-blur-sm ${
+          customTimeLocked
+            ? 'bg-gray-600/55 hover:bg-gray-600/70 text-white/65 border border-white/15 grayscale opacity-75'
+            : isCustomSelected
+              ? 'bg-teal-500 text-white ring-4 ring-offset-2 ring-offset-white/50 dark:ring-offset-black/50 ring-white/50 scale-105 opacity-100'
+              : 'bg-teal-500 hover:bg-teal-600 text-white opacity-90 hover:opacity-100'
         }`}
         style={{ textShadow: '0 2px 8px rgba(0, 0, 0, 0.5)' }}
       >
-        {isEditingCustom ? (
+        {!customTimeLocked && isEditingCustom ? (
           <form onSubmit={handleCustomSubmit} className="h-full flex flex-col justify-center items-center">
             <div className="text-sm font-medium mb-1">Custom</div>
             <input
@@ -147,12 +164,23 @@ export const TimerPresets: React.FC<TimerPresetsProps> = ({
           </form>
         ) : (
           <button
+            type="button"
             onClick={handleCustomClick}
             className="w-full h-full flex flex-col justify-center items-center"
-            aria-label={`Set timer to ${customMinutes} minutes`}
+            aria-label={
+              customTimeLocked
+                ? 'Custom timer (sign in to unlock)'
+                : `Set timer to ${customMinutes} minutes`
+            }
+            title={customTimeLocked ? 'Sign in to set custom timer durations' : undefined}
           >
-            <div className="text-sm font-medium">Custom</div>
-            <div className="text-lg font-bold">{customMinutes} min</div>
+            <div className="text-sm font-medium flex items-center gap-1">
+              {customTimeLocked && <Lock className="w-3.5 h-3.5 text-white/70" />}
+              <span>Custom</span>
+            </div>
+            <div className="text-lg font-bold">
+              {customTimeLocked ? 'Sign in' : `${customMinutes} min`}
+            </div>
           </button>
         )}
       </div>

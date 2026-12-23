@@ -9,6 +9,7 @@ export interface FocusSession {
   completed: boolean;       // true if ran to 00:00
   taskIds?: string[];       // todo IDs completed during this session
   kind?: 'focus' | 'break'; // future-proofing; undefined treated as 'focus'
+  updatedAt?: number;       // unix ms when record was last modified (cloud sync)
 }
 
 export interface StoredAsset {

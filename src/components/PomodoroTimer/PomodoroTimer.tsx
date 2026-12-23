@@ -23,6 +23,12 @@ import { DailyStatsBar } from './DailyStatsBar';
 import { KeyboardShortcutsModal } from './KeyboardShortcutsModal';
 import { CoffeeProgressCup } from './CoffeeProgressCup';
 import { CommandPalette } from './CommandPalette';
+import { AccountMenu } from './AccountMenu';
+import { UserProfileModal } from './UserProfileModal';
+import { SignInModal } from './SignInModal';
+import { useAuth } from '../../contexts/AuthContext';
+import { CUSTOM_TIME_SYNCED_EVENT } from '../../sync/preferencesAdapter';
+import { getFeatureAccess } from '../../utils/featureAccess';
 import {
   BarChart3,
   Check,
@@ -30,15 +36,17 @@ import {
   CircleDot,
   Hourglass,
   Keyboard,
+  Lock,
+  LogIn,
   Music,
   Plus,
   Search,
   Settings,
+  Sparkles,
   X,
 } from 'lucide-react';
 import {
   generateSessionId,
-  getCachedCustomBackground,
   logSession,
 } from '../../db/store';
 import {
@@ -65,7 +73,6 @@ import {
   setAmbientVolume,
 } from '../../utils/ambientSoundEngine';
 import {
-  CUSTOM_SCENE_ID,
   CYCLE_SETTINGS_CHANGED_EVENT,
   CycleSettings,
   getAmbientLightingEnabled,
@@ -171,11 +178,32 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
   );
 
   // Overlays & modals
+  const {
+    user,
+    profile,
+    authLoading,
+    isConfigured: isCloudConfigured,
+    signOutUser,
+    syncNow,
+  } = useAuth();
+  const featureAccess = getFeatureAccess(Boolean(user));
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+  const [isProfileOpen, setIsProfileOpen] = useState<boolean>(false);
+  const [isSignInOpen, setIsSignInOpen] = useState<boolean>(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState<boolean>(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
   const [isTodoPanelOpen, setIsTodoPanelOpen] = useState<boolean>(false);
   const [showAnalytics, setShowAnalytics] = useState<boolean>(false);
+
+  // Ensure logged-out guests cannot stay in signed-in views or drawers
+  useEffect(() => {
+    if (!featureAccess.analytics && showAnalytics) {
+      setShowAnalytics(false);
+    }
+    if (!featureAccess.todoList && isTodoPanelOpen) {
+      setIsTodoPanelOpen(false);
+    }
+  }, [featureAccess.analytics, featureAccess.todoList, showAnalytics, isTodoPanelOpen]);
   const [todosSnapshot, setTodosSnapshot] = useState<TodoItem[]>(() => loadTodos());
   const [summary, setSummary] = useState<{
     duration: number;
@@ -243,6 +271,12 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     };
     const handleWakeLockChange = () => setWakeLockEnabledState(getWakeLockEnabled());
     const handleVisualPrefsChange = () => setShowProgressCupState(getShowProgressCup());
+    const handleCustomTimeSynced = (e: Event) => {
+      const custom = e as CustomEvent<{ seconds: number }>;
+      if (custom.detail && typeof custom.detail.seconds === 'number' && custom.detail.seconds >= 60) {
+        setCustomTime(custom.detail.seconds);
+      }
+    };
 
     window.addEventListener(CYCLE_SETTINGS_CHANGED_EVENT, handleCycleChange);
     window.addEventListener(AMBIENT_CHANGED_EVENT, handleAmbientChange);
@@ -251,6 +285,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     window.addEventListener(MUSIC_VOLUME_CHANGED_EVENT, handleVolumeChange);
     window.addEventListener(WAKE_LOCK_CHANGED_EVENT, handleWakeLockChange);
     window.addEventListener(VISUAL_PREFS_CHANGED_EVENT, handleVisualPrefsChange);
+    window.addEventListener(CUSTOM_TIME_SYNCED_EVENT, handleCustomTimeSynced);
 
     return () => {
       window.removeEventListener(CYCLE_SETTINGS_CHANGED_EVENT, handleCycleChange);
@@ -260,6 +295,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       window.removeEventListener(MUSIC_VOLUME_CHANGED_EVENT, handleVolumeChange);
       window.removeEventListener(WAKE_LOCK_CHANGED_EVENT, handleWakeLockChange);
       window.removeEventListener(VISUAL_PREFS_CHANGED_EVENT, handleVisualPrefsChange);
+      window.removeEventListener(CUSTOM_TIME_SYNCED_EVENT, handleCustomTimeSynced);
     };
   }, []);
 
@@ -594,6 +630,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     timer.setTime(seconds);
     // Save to localStorage
     localStorage.setItem(STORAGE_KEY, seconds.toString());
+    window.dispatchEvent(new CustomEvent('localPreferenceChanged', { detail: { key: STORAGE_KEY } }));
   };
 
   const handleQuickAddTask = useCallback((text: string) => {
@@ -620,6 +657,10 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       if (e.key === 'Escape') {
         if (isCommandPaletteOpen) {
           setIsCommandPaletteOpen(false);
+        } else if (isSignInOpen) {
+          setIsSignInOpen(false);
+        } else if (isProfileOpen) {
+          setIsProfileOpen(false);
         } else if (isShortcutsOpen) {
           setIsShortcutsOpen(false);
         } else if (summary !== null) {
@@ -634,7 +675,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         return;
       }
 
-      if (isCommandPaletteOpen) return;
+      if (isCommandPaletteOpen || isProfileOpen || isSignInOpen) return;
       if (isEditableElement(e.target)) return;
       if (showAnalytics) return;
 
@@ -664,7 +705,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       } else if (lower === 's') {
         e.preventDefault();
         setIsSettingsOpen((prev) => !prev);
-      } else if (lower === 't' && timer.isRunning) {
+      } else if (lower === 't' && timer.isRunning && featureAccess.todoList) {
         e.preventDefault();
         setIsTodoPanelOpen((prev) => !prev);
       } else if ((e.key === '+' || e.key === '=') && timer.isRunning) {
@@ -682,11 +723,14 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     handleReset,
     handleExtendSession,
     isCommandPaletteOpen,
+    isSignInOpen,
+    isProfileOpen,
     isSettingsOpen,
     isShortcutsOpen,
     isTodoPanelOpen,
     showAnalytics,
     summary,
+    featureAccess.todoList,
   ]);
 
   const totalSessionSeconds = initialTime + extendedSeconds;
@@ -698,7 +742,6 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
   // Build live Spotlight command catalog across all Caffeination features
   const paletteCommands = useMemo<PaletteCommand[]>(() => {
     const selectedSceneId = getSelectedCoffeeShopImageId();
-    const customBg = getCachedCustomBackground();
     const currentChime = getSelectedChime();
     const ambientLighting = getAmbientLightingEnabled();
     const activeTodos = todosSnapshot
@@ -838,66 +881,68 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       }
     );
 
-    // ── Tasks ───────────────────────────────────────────────────────────────
-    activeTodos.slice(0, 8).forEach((todo) => {
-      const est = todo.timeEstimateMinutes ? ` / ${formatMinutes(todo.timeEstimateMinutes)}` : '';
-      const acc = formatMinutes(todo.minutesAccumulated ?? 0);
-      cmds.push({
-        id: `task-focus-${todo.id}`,
-        title: `Focus on "${todo.text}"`,
-        subtitle:
-          (todo.minutesAccumulated ?? 0) > 0 || todo.timeEstimateMinutes
-            ? `Start timer · ${acc}${est}`
-            : 'Pin task and start focus timer',
-        category: 'Tasks',
-        keywords: ['task', 'todo', 'start', 'work', todo.text],
-        badge: activeTaskId === todo.id ? 'Active' : undefined,
-        iconName: 'task',
-        onSelect: () => {
-          setShowAnalytics(false);
-          handleStartTask(todo.id);
-        },
+    // ── Tasks (Signed-In Feature) ───────────────────────────────────────────
+    if (featureAccess.todoList) {
+      activeTodos.slice(0, 8).forEach((todo) => {
+        const est = todo.timeEstimateMinutes ? ` / ${formatMinutes(todo.timeEstimateMinutes)}` : '';
+        const acc = formatMinutes(todo.minutesAccumulated ?? 0);
+        cmds.push({
+          id: `task-focus-${todo.id}`,
+          title: `Focus on "${todo.text}"`,
+          subtitle:
+            (todo.minutesAccumulated ?? 0) > 0 || todo.timeEstimateMinutes
+              ? `Start timer · ${acc}${est}`
+              : 'Pin task and start focus timer',
+          category: 'Tasks',
+          keywords: ['task', 'todo', 'start', 'work', todo.text],
+          badge: activeTaskId === todo.id ? 'Active' : undefined,
+          iconName: 'task',
+          onSelect: () => {
+            setShowAnalytics(false);
+            handleStartTask(todo.id);
+          },
+        });
       });
-    });
 
-    if (timer.isRunning) {
-      cmds.push({
-        id: 'tasks-toggle-drawer',
-        title: isTodoPanelOpen ? 'Close Task Drawer' : 'Open Task Drawer',
-        subtitle: 'View or manage your Todo List during focus mode',
-        category: 'Tasks',
-        keywords: ['todos', 'list', 'panel', 'sidebar'],
-        shortcut: 'T',
-        iconName: 'list',
-        onSelect: () => setIsTodoPanelOpen((prev) => !prev),
-      });
-    }
+      if (timer.isRunning) {
+        cmds.push({
+          id: 'tasks-toggle-drawer',
+          title: isTodoPanelOpen ? 'Close Task Drawer' : 'Open Task Drawer',
+          subtitle: 'View or manage your Todo List during focus mode',
+          category: 'Tasks',
+          keywords: ['todos', 'list', 'panel', 'sidebar'],
+          shortcut: 'T',
+          iconName: 'list',
+          onSelect: () => setIsTodoPanelOpen((prev) => !prev),
+        });
+      }
 
-    if (activeTask) {
-      cmds.push({
-        id: 'tasks-unpin-active',
-        title: 'Unpin Active Task',
-        subtitle: `Stop tracking "${activeTask.text}"`,
-        category: 'Tasks',
-        keywords: ['clear active', 'stop task', 'detach'],
-        iconName: 'x',
-        onSelect: () => setActiveTaskId(null),
-      });
-    }
+      if (activeTask) {
+        cmds.push({
+          id: 'tasks-unpin-active',
+          title: 'Unpin Active Task',
+          subtitle: `Stop tracking "${activeTask.text}"`,
+          category: 'Tasks',
+          keywords: ['clear active', 'stop task', 'detach'],
+          iconName: 'x',
+          onSelect: () => setActiveTaskId(null),
+        });
+      }
 
-    if (completedCount > 0) {
-      cmds.push({
-        id: 'tasks-clear-completed',
-        title: `Clear Completed Tasks (${completedCount})`,
-        subtitle: 'Remove all checked-off tasks from your list',
-        category: 'Tasks',
-        keywords: ['delete completed', 'clean', 'prune', 'todos'],
-        iconName: 'trash',
-        onSelect: () => {
-          const remaining = loadTodos().filter((t) => !t.completed);
-          saveTodos(remaining);
-        },
-      });
+      if (completedCount > 0) {
+        cmds.push({
+          id: 'tasks-clear-completed',
+          title: `Clear Completed Tasks (${completedCount})`,
+          subtitle: 'Remove all checked-off tasks from your list',
+          category: 'Tasks',
+          keywords: ['delete completed', 'clean', 'prune', 'todos'],
+          iconName: 'trash',
+          onSelect: () => {
+            const remaining = loadTodos().filter((t) => !t.completed);
+            saveTodos(remaining);
+          },
+        });
+      }
     }
 
     // ── Audio & Café Ambience ───────────────────────────────────────────────
@@ -1021,22 +1066,6 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       });
     });
 
-    if (customBg) {
-      cmds.push({
-        id: 'scene-custom',
-        title: `Scene: ${customBg.name} (Custom)`,
-        subtitle: 'Use your uploaded custom café photo',
-        category: 'Appearance',
-        keywords: ['background', 'wallpaper', 'custom', 'photo', 'scene'],
-        badge: selectedSceneId === CUSTOM_SCENE_ID ? 'Active' : undefined,
-        iconName: 'image',
-        onSelect: () => {
-          setSelectedCoffeeShopImageId(CUSTOM_SCENE_ID);
-          window.dispatchEvent(new CustomEvent('coffeeShopImageChanged'));
-        },
-      });
-    }
-
     cmds.push(
       {
         id: 'toggle-progress-cup',
@@ -1096,22 +1125,93 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       }
     );
 
+    // ── Account & Cloud Sync ────────────────────────────────────────────────
+    if (isCloudConfigured) {
+      if (user) {
+        cmds.push(
+          {
+            id: 'account-open-profile',
+            title: 'Open User Profile',
+            subtitle: `Private account (${profile?.displayName || user.email || 'Signed in'})`,
+            category: 'Account',
+            keywords: ['profile', 'account', 'user', 'sync', 'google', 'stats'],
+            iconName: 'user',
+            onSelect: () => {
+              setShowAnalytics(false);
+              setIsProfileOpen(true);
+            },
+          },
+          {
+            id: 'account-sync-now',
+            title: 'Sync Cloud Data Now',
+            subtitle: 'Reconcile tasks, sessions, and settings with cloud',
+            category: 'Account',
+            keywords: ['cloud', 'sync', 'refresh', 'backup', 'firestore'],
+            iconName: 'cloud',
+            onSelect: () => {
+              void syncNow();
+            },
+          },
+          {
+            id: 'account-sign-out',
+            title: 'Sign Out of Google Account',
+            subtitle: 'Return to local Guest Mode on this device',
+            category: 'Account',
+            keywords: ['logout', 'sign out', 'disconnect', 'account'],
+            iconName: 'logout',
+            onSelect: () => {
+              void signOutUser(false);
+            },
+          }
+        );
+      } else {
+        cmds.push({
+          id: 'account-sign-in',
+          title: 'Sign In with Google',
+          subtitle: 'Unlock Todo List, custom timers, analytics, streaks & cloud sync',
+          category: 'Account',
+          keywords: [
+            'login',
+            'google',
+            'oauth',
+            'account',
+            'profile',
+            'cloud',
+            'sync',
+            'analytics',
+            'streaks',
+            'goals',
+            'heatmap',
+            'stats',
+            'todo',
+            'tasks',
+            'custom',
+          ],
+          iconName: 'login',
+          onSelect: () => {
+            setIsSignInOpen(true);
+          },
+        });
+      }
+    }
+
     // ── Navigation & Data ───────────────────────────────────────────────────
-    cmds.push(
-      {
-        id: 'nav-settings',
-        title: isSettingsOpen ? 'Close Settings' : 'Open Settings',
-        subtitle: 'Customize goals, cycles, audio, scenes, and backups',
-        category: 'Navigation & Data',
-        keywords: ['preferences', 'config', 'options'],
-        shortcut: 'S',
-        iconName: 'settings',
-        onSelect: () => {
-          setShowAnalytics(false);
-          setIsSettingsOpen((prev) => !prev);
-        },
+    cmds.push({
+      id: 'nav-settings',
+      title: isSettingsOpen ? 'Close Settings' : 'Open Settings',
+      subtitle: 'Customize goals, cycles, audio, scenes, and backups',
+      category: 'Navigation & Data',
+      keywords: ['preferences', 'config', 'options'],
+      shortcut: 'S',
+      iconName: 'settings',
+      onSelect: () => {
+        setShowAnalytics(false);
+        setIsSettingsOpen((prev) => !prev);
       },
-      {
+    });
+
+    if (featureAccess.analytics) {
+      cmds.push({
         id: 'nav-analytics',
         title: showAnalytics ? 'Back to Timer' : 'Open Focus Analytics',
         subtitle: showAnalytics
@@ -1121,7 +1221,10 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         keywords: ['stats', 'charts', 'heatmap', 'history', 'report', 'streak'],
         iconName: 'analytics',
         onSelect: () => setShowAnalytics((prev) => !prev),
-      },
+      });
+    }
+
+    cmds.push(
       {
         id: 'nav-shortcuts',
         title: 'Show Keyboard Shortcuts',
@@ -1177,16 +1280,23 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     cycleSettings,
     isSettingsOpen,
     showAnalytics,
+    user,
+    profile,
+    isCloudConfigured,
+    featureAccess.analytics,
+    featureAccess.todoList,
     handleReset,
     handleExtendSession,
     handleFinishEarly,
     handlePresetSelect,
     setActiveTaskId,
     setIsDarkMode,
+    signOutUser,
+    syncNow,
   ]);
 
-  // Show analytics view if requested (keep Spotlight CommandPalette accessible here too)
-  if (showAnalytics) {
+  // Show analytics view if requested and signed in (keep Spotlight CommandPalette accessible here too)
+  if (showAnalytics && featureAccess.analytics) {
     return (
       <>
         <AnalyticsView onBack={() => setShowAnalytics(false)} />
@@ -1256,8 +1366,8 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                   </span>
                 </div>
 
-                {/* Active Task Banner during Focus Session */}
-                {sessionKind === 'focus' && activeTask && (
+                {/* Active Task Banner during Focus Session (Signed-In Feature) */}
+                {sessionKind === 'focus' && activeTask && featureAccess.todoList && (
                   <div
                     className="flex items-center gap-2.5 max-w-full px-4 py-2 rounded-full bg-black/55 backdrop-blur-md border border-white/25 text-white shadow-xl"
                     role="status"
@@ -1369,6 +1479,9 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           {/* When timer is NOT running - Scrollable content layout */}
           {!timer.isRunning && (
             <div className="absolute inset-0 z-20 overflow-y-auto">
+              {/* Top-right Account & Cloud Sync Pill */}
+              <AccountMenu onOpenProfile={() => setIsProfileOpen(true)} />
+
               {/* Readability vignette — darker at top/bottom, light in the middle so the timer hero keeps its vivid background */}
               <div
                 className="pointer-events-none fixed inset-0 z-0"
@@ -1378,17 +1491,40 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                 }}
                 aria-hidden="true"
               />
-              <div className="relative min-h-full flex flex-col items-center justify-center px-4 py-8">
+              <div className={`relative min-h-full flex flex-col items-center justify-center px-4 pb-8 ${user ? 'pt-16 sm:pt-10' : 'pt-8'}`}>
                 {/* Header */}
                 <div className="text-center mb-8">
                   <h1 className="text-4xl md:text-5xl font-bold text-white mb-2 drop-shadow-lg" style={{ textShadow: '0 4px 20px rgba(0, 0, 0, 0.8)' }}>
                     ☕ Caffeination
                   </h1>
                   <p className="text-white text-lg drop-shadow-md mb-4" style={{ textShadow: '0 2px 10px rgba(0, 0, 0, 0.7)' }}>
-                    Stay focused in your workflow with a cup of coffee (or matcha), some lofi jazz, and some coffee shop vibes.
+                    {profile?.tagline
+                      ? profile.tagline
+                      : 'Stay focused in your workflow with a cup of coffee (or matcha), some lofi jazz, and some coffee shop vibes.'}
                   </p>
                   <div className="flex flex-col items-center gap-2.5">
-                    <DailyStatsBar />
+                    {featureAccess.streaks && featureAccess.dailyGoals ? (
+                      <DailyStatsBar />
+                    ) : (
+                      !authLoading &&
+                      isCloudConfigured && (
+                        <button
+                          type="button"
+                          onClick={() => setIsSignInOpen(true)}
+                          className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-black/45 hover:bg-black/60 backdrop-blur-md border border-white/25 text-white/95 text-xs font-medium shadow-lg transition-all focus:outline-none focus:ring-2 focus:ring-amber-400"
+                          aria-label="Sign in to unlock streaks, daily goals, and analytics"
+                        >
+                          <Sparkles className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                          <span>
+                            Free Mode ·{' '}
+                            <span className="underline decoration-amber-400/80 underline-offset-2 font-semibold">
+                              Sign in
+                            </span>{' '}
+                            for custom timers, tasks, streaks &amp; analytics
+                          </span>
+                        </button>
+                      )
+                    )}
                     {/* Cycle progress indicator */}
                     <div
                       className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-black/35 backdrop-blur-sm text-white/90 text-xs"
@@ -1465,22 +1601,53 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                       onSelectPreset={handlePresetSelect}
                       onSetCustomTime={handleCustomTimeSet}
                       customTime={customTime}
+                      customTimeLocked={!featureAccess.customTime}
+                      onRequestSignIn={() => setIsSignInOpen(true)}
                     />
                   </div>
 
-                  {/* Todo List — wrapped in a glass card for readability over busy backgrounds */}
-                  <div className="mb-8 rounded-2xl bg-white/15 dark:bg-gray-900/40 backdrop-blur-md ring-1 ring-white/20 shadow-2xl p-5 md:p-6">
-                    <TodoList
-                      isTimerRunning={timer.isRunning}
-                      sessionId={timer.sessionId}
-                      isTimerActive={timer.isRunning}
-                      activeTaskId={activeTaskId}
-                      onStartTask={handleStartTask}
-                      onClearActiveTask={() => setActiveTaskId(null)}
-                    />
+                  {/* Todo List — active for signed-in users, visibly grayed out & locked for guests */}
+                  <div className="relative mb-8 rounded-2xl bg-white/15 dark:bg-gray-900/40 backdrop-blur-md ring-1 ring-white/20 shadow-2xl p-5 md:p-6 overflow-hidden">
+                    <div
+                      className={
+                        featureAccess.todoList
+                          ? ''
+                          : 'grayscale opacity-40 pointer-events-none select-none'
+                      }
+                      aria-hidden={!featureAccess.todoList}
+                    >
+                      <TodoList
+                        isTimerRunning={timer.isRunning}
+                        sessionId={timer.sessionId}
+                        isTimerActive={timer.isRunning}
+                        activeTaskId={featureAccess.todoList ? activeTaskId : null}
+                        onStartTask={handleStartTask}
+                        onClearActiveTask={() => setActiveTaskId(null)}
+                      />
+                    </div>
+                    {!featureAccess.todoList && isCloudConfigured && (
+                      <button
+                        type="button"
+                        onClick={() => setIsSignInOpen(true)}
+                        className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-gray-950/35 hover:bg-gray-950/45 backdrop-blur-[1.5px] transition-colors text-white px-4 text-center focus:outline-none focus:ring-2 focus:ring-inset focus:ring-amber-400"
+                        aria-label="Sign in to unlock Todo List and task tracking"
+                      >
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/60 border border-white/20 text-xs font-semibold text-amber-300 shadow">
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>Sign in to unlock</span>
+                        </span>
+                        <span className="text-base font-bold drop-shadow">
+                          Todo List &amp; Task Tracking
+                        </span>
+                        <span className="text-xs text-white/85 max-w-sm">
+                          Organize tasks, set focus estimates, and pin your active task while
+                          working.
+                        </span>
+                      </button>
+                    )}
                   </div>
 
-                  {/* Search, Settings, Analytics, and Shortcuts Buttons */}
+                  {/* Search, Settings, Analytics (signed-in), Sign In (guest), and Shortcuts Buttons */}
                   <div className="flex flex-wrap justify-center gap-3 pb-8">
                     <button
                       onClick={() => setIsCommandPaletteOpen(true)}
@@ -1502,14 +1669,26 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                       <Settings className="w-5 h-5" />
                       <span>Settings</span>
                     </button>
-                    <button
-                      onClick={() => setShowAnalytics(true)}
-                      className="flex items-center gap-2 px-4 py-2 bg-white/90 hover:bg-white text-gray-900 rounded-lg transition-colors duration-200 shadow-lg backdrop-blur-sm focus:outline-none focus:ring-2 focus:ring-white/50"
-                      aria-label="View Analytics"
-                    >
-                      <BarChart3 className="w-5 h-5" />
-                      <span>Analytics</span>
-                    </button>
+                    {featureAccess.analytics && (
+                      <button
+                        onClick={() => setShowAnalytics(true)}
+                        className="flex items-center gap-2 px-4 py-2 bg-white/90 hover:bg-white text-gray-900 rounded-lg transition-colors duration-200 shadow-lg backdrop-blur-sm focus:outline-none focus:ring-2 focus:ring-white/50"
+                        aria-label="View Analytics"
+                      >
+                        <BarChart3 className="w-5 h-5" />
+                        <span>Analytics</span>
+                      </button>
+                    )}
+                    {!authLoading && !user && isCloudConfigured && (
+                      <button
+                        onClick={() => setIsSignInOpen(true)}
+                        className="flex items-center gap-2 px-4 py-2 bg-amber-500/95 hover:bg-amber-500 text-white font-medium rounded-lg transition-colors duration-200 shadow-lg backdrop-blur-sm focus:outline-none focus:ring-2 focus:ring-amber-300"
+                        aria-label="Open sign in dialog"
+                      >
+                        <LogIn className="w-5 h-5" />
+                        <span>Sign In</span>
+                      </button>
+                    )}
                     <button
                       onClick={() => setIsShortcutsOpen(true)}
                       className="flex items-center gap-2 px-4 py-2 bg-white/90 hover:bg-white text-gray-900 rounded-lg transition-colors duration-200 shadow-lg backdrop-blur-sm focus:outline-none focus:ring-2 focus:ring-white/50"
@@ -1527,8 +1706,8 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
 
         </CoffeeMug>
         
-        {/* Todo List Panel - accessible during timer */}
-        {timer.isRunning && (
+        {/* Todo List Panel - accessible during timer for signed-in users */}
+        {timer.isRunning && featureAccess.todoList && (
           <TodoListPanel
             isTimerRunning={timer.isRunning}
             sessionId={timer.sessionId}
@@ -1571,6 +1750,26 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         onClose={() => setIsSettingsOpen(false)}
         isDarkMode={isDarkMode}
         setIsDarkMode={setIsDarkMode}
+        onOpenProfile={() => {
+          setIsSettingsOpen(false);
+          setIsProfileOpen(true);
+        }}
+        onOpenSignIn={() => {
+          setIsSettingsOpen(false);
+          setIsSignInOpen(true);
+        }}
+      />
+
+      {/* Sign In Modal */}
+      <SignInModal
+        isOpen={isSignInOpen}
+        onClose={() => setIsSignInOpen(false)}
+      />
+
+      {/* Private User Profile & Cloud Sync Modal */}
+      <UserProfileModal
+        isOpen={isProfileOpen}
+        onClose={() => setIsProfileOpen(false)}
       />
 
       {/* Keyboard Shortcuts Modal */}
@@ -1584,7 +1783,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         isOpen={isCommandPaletteOpen}
         onClose={() => setIsCommandPaletteOpen(false)}
         commands={paletteCommands}
-        onQuickAddTask={handleQuickAddTask}
+        onQuickAddTask={featureAccess.todoList ? handleQuickAddTask : undefined}
       />
 
       {/* Song Change Toast */}
@@ -1601,6 +1800,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         onClose={() => setSummary(null)}
         onStartBreak={handleStartBreak}
         onStartFocus={handleStartFocus}
+        onOpenSignIn={() => setIsSignInOpen(true)}
       />
     </>
   );
