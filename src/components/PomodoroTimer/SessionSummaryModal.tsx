@@ -1,23 +1,33 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Coffee, Flame, Target, CheckCircle2, Play, Lock, BarChart3 } from 'lucide-react';
+import { X, Coffee, Flame, Target, CheckCircle2, Play, Lock, BarChart3, Sparkles, Gift } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { BrewDrinkId, DEFAULT_BREW_DRINK_ID, getBrewDrinkById } from '../../config/brewDrinks';
 import { getFeatureAccess } from '../../utils/featureAccess';
+import {
+  BrewRewardResult,
+  getCurrentCardStamps,
+  STAMPS_PER_CARD,
+} from '../../utils/loyaltyUtils';
 import { loadTodos } from '../../utils/todoUtils';
 import { getStreakData } from '../../utils/streakUtils';
 import { getDailyGoalMinutes, getTodayFocusSeconds } from '../../utils/goalsUtils';
 import { secondsToMinutes, SessionKind } from '../../utils/timerUtils';
+import { AnimeDrinkIcon, AnimeStampIcon } from './AnimeDrinkIcon';
 
 interface SessionSummaryModalProps {
   isOpen: boolean;
   sessionDurationSeconds: number;
   sessionId: number;
   sessionKind?: SessionKind;
+  drinkId?: BrewDrinkId;
+  brewReward?: BrewRewardResult | null;
   suggestedBreakSeconds?: number;
   suggestedBreakIsLong?: boolean;
   onClose: () => void;
   onStartBreak: (breakSeconds: number) => void;
   onStartFocus?: () => void;
   onOpenSignIn?: () => void;
+  onOpenLoyaltyCard?: () => void;
 }
 
 const formatDuration = (seconds: number): string => {
@@ -34,12 +44,15 @@ export const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
   sessionDurationSeconds,
   sessionId,
   sessionKind = 'focus',
+  drinkId = DEFAULT_BREW_DRINK_ID,
+  brewReward,
   suggestedBreakSeconds,
   suggestedBreakIsLong = false,
   onClose,
   onStartBreak,
   onStartFocus,
   onOpenSignIn,
+  onOpenLoyaltyCard,
 }) => {
   const { user, isConfigured: isCloudConfigured, signInWithGoogle } = useAuth();
   const access = getFeatureAccess(Boolean(user));
@@ -71,6 +84,7 @@ export const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
   if (!isOpen) return null;
 
   const isBreak = sessionKind === 'break';
+  const drink = getBrewDrinkById(drinkId);
   const sessionMinutes = secondsToMinutes(sessionDurationSeconds);
   const goalSeconds = snapshot.goalMinutes * 60;
   const goalPct = Math.min(100, Math.round((snapshot.todayFocus / goalSeconds) * 100));
@@ -83,6 +97,8 @@ export const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
     ? `${suggestedBreakMins} min long break`
     : `${suggestedBreakMins} min break`;
 
+  const cardStampsAfter = brewReward ? getCurrentCardStamps(brewReward.state) : 0;
+
   return (
     <>
       <div
@@ -91,7 +107,7 @@ export const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
         aria-hidden="true"
       />
       <div className="fixed inset-0 z-[70] flex items-center justify-center px-4 pointer-events-none">
-        <div className="pointer-events-auto w-full max-w-md bg-white dark:bg-gray-900 rounded-2xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+        <div className="pointer-events-auto w-full max-w-md max-h-[90vh] overflow-y-auto bg-white dark:bg-gray-900 rounded-2xl shadow-2xl animate-in fade-in zoom-in-95 duration-200">
           <div
             className={`relative bg-gradient-to-br px-6 py-5 text-white ${
               isBreak ? 'from-blue-500 to-indigo-600' : 'from-amber-500 to-orange-600'
@@ -104,18 +120,104 @@ export const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
             >
               <X className="w-4 h-4" />
             </button>
-            <div className="flex items-center gap-2 text-2xl font-bold">
-              <Coffee className="w-6 h-6" />
-              {isBreak ? 'Break Complete!' : 'Session Complete!'}
+
+            <div className="flex items-center gap-3.5 pr-6">
+              {!isBreak ? (
+                <div className="w-16 h-16 rounded-2xl bg-white/20 backdrop-blur-sm flex items-center justify-center flex-shrink-0 shadow-inner">
+                  <AnimeDrinkIcon drinkId={drink.id} size={58} steaming={true} sparkles={true} />
+                </div>
+              ) : (
+                <div className="w-12 h-12 rounded-2xl bg-white/20 backdrop-blur-sm flex items-center justify-center flex-shrink-0">
+                  <Coffee className="w-6 h-6" />
+                </div>
+              )}
+              <div>
+                <div className="text-xl font-bold leading-tight">
+                  {isBreak ? 'Break Complete!' : `${drink.name} Brewed!`}
+                </div>
+                <p className="text-white/90 text-sm mt-1">
+                  {isBreak
+                    ? `You rested for ${formatDuration(sessionDurationSeconds)}. Ready to jump back in?`
+                    : `Freshly brewed after ${formatDuration(sessionDurationSeconds)} of focus.`}
+                </p>
+              </div>
             </div>
-            <p className="text-white/90 text-sm mt-1">
-              {isBreak
-                ? `You rested for ${formatDuration(sessionDurationSeconds)}. Ready to jump back in?`
-                : `You focused for ${formatDuration(sessionDurationSeconds)}.`}
-            </p>
           </div>
 
           <div className="px-6 py-5 space-y-4">
+            {/* Loyalty Punch Card Stamp Reward */}
+            {!isBreak && brewReward && brewReward.stampsAwarded > 0 && (
+              <div className="rounded-xl bg-[#fffaf0] dark:bg-amber-950/25 border border-amber-300/80 dark:border-amber-800/60 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-amber-900 dark:text-amber-300 text-xs font-bold">
+                    <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                    <span>
+                      +{brewReward.stampsAwarded} Loyalty Stamp
+                      {brewReward.stampsAwarded === 1 ? '' : 's'} Punched!
+                    </span>
+                  </div>
+                  {onOpenLoyaltyCard && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenLoyaltyCard();
+                      }}
+                      className="text-[11px] font-semibold text-amber-700 dark:text-amber-400 hover:underline"
+                    >
+                      View Card ({brewReward.completedCardNow ? STAMPS_PER_CARD : cardStampsAfter}/
+                      {STAMPS_PER_CARD})
+                    </button>
+                  )}
+                </div>
+
+                {/* Mini 10-stamp visual strip */}
+                <div className="flex items-center justify-between gap-1">
+                  {Array.from({ length: STAMPS_PER_CARD }, (_, idx) => {
+                    const filledCount = brewReward.completedCardNow
+                      ? STAMPS_PER_CARD
+                      : cardStampsAfter;
+                    return (
+                      <AnimeStampIcon
+                        key={idx}
+                        filled={idx < filledCount}
+                        isRewardSlot={idx === STAMPS_PER_CARD - 1}
+                        size={26}
+                        className="text-amber-700 dark:text-amber-500"
+                      />
+                    );
+                  })}
+                </div>
+
+                {brewReward.newlyCompletedOrders.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {brewReward.newlyCompletedOrders.map((order) => (
+                      <span
+                        key={order.id}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300"
+                      >
+                        <CheckCircle2 className="w-3 h-3" />
+                        {order.title} (+{order.bonusStamps})
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {brewReward.completedCardNow && (
+                  <div className="flex items-center gap-2 rounded-lg bg-amber-500/15 dark:bg-amber-500/20 px-2.5 py-2 text-xs font-bold text-amber-900 dark:text-amber-200">
+                    <Gift className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0" />
+                    <span>
+                      {brewReward.unlockedDrinks.length > 0
+                        ? `Stamp Card Complete! Unlocked ${brewReward.unlockedDrinks
+                            .map((d) => d.name)
+                            .join(', ')}!`
+                        : 'Stamp Card Complete! Master Brewer Gold Star earned!'}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
             {showProgressMetrics ? (
               <>
                 <div className="grid grid-cols-2 gap-3">
@@ -172,8 +274,8 @@ export const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
                     <span>Unlock Streaks, Daily Goals &amp; Analytics</span>
                   </div>
                   <p className="text-xs text-gray-600 dark:text-gray-400 leading-relaxed">
-                    Sign in with Google to save this session to your private profile, track daily
-                    focus streaks, and explore 90-day analytics.
+                    Sign in with Google to save this session to your private profile, unlock Kyoto
+                    Matcha Latte, and sync your Loyalty Card across devices.
                   </p>
                   <button
                     type="button"

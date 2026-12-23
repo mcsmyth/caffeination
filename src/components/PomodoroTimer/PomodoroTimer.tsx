@@ -26,9 +26,31 @@ import { CommandPalette } from './CommandPalette';
 import { AccountMenu } from './AccountMenu';
 import { UserProfileModal } from './UserProfileModal';
 import { SignInModal } from './SignInModal';
+import { AnimeDrinkIcon, AnimeStampIcon } from './AnimeDrinkIcon';
+import { DrinkPickerModal } from './DrinkPickerModal';
+import { LoyaltyCardModal } from './LoyaltyCardModal';
 import { useAuth } from '../../contexts/AuthContext';
 import { CUSTOM_TIME_SYNCED_EVENT } from '../../sync/preferencesAdapter';
 import { getFeatureAccess } from '../../utils/featureAccess';
+import {
+  BrewDrinkId,
+  DEFAULT_BREW_DRINK_ID,
+  getBrewDrinkById,
+  isDrinkUnlocked,
+} from '../../config/brewDrinks';
+import {
+  BrewRewardResult,
+  getCurrentCardStamps,
+  getDailyBaristaOrders,
+  getLoyaltyState,
+  getTodayCafeTray,
+  LOYALTY_UPDATED_EVENT,
+  LoyaltyState,
+  recordBrewedSession,
+  recordSpilledDrink,
+  setSelectedBrewDrinkId,
+  STAMPS_PER_CARD,
+} from '../../utils/loyaltyUtils';
 import {
   BarChart3,
   Check,
@@ -45,9 +67,12 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { FocusSession } from '../../db/db';
 import {
   generateSessionId,
+  getCachedSessions,
   logSession,
+  SESSIONS_UPDATED_EVENT,
 } from '../../db/store';
 import {
   createTodo,
@@ -190,10 +215,52 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isProfileOpen, setIsProfileOpen] = useState<boolean>(false);
   const [isSignInOpen, setIsSignInOpen] = useState<boolean>(false);
+  const [isDrinkPickerOpen, setIsDrinkPickerOpen] = useState<boolean>(false);
+  const [isLoyaltyCardOpen, setIsLoyaltyCardOpen] = useState<boolean>(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState<boolean>(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
   const [isTodoPanelOpen, setIsTodoPanelOpen] = useState<boolean>(false);
   const [showAnalytics, setShowAnalytics] = useState<boolean>(false);
+
+  // Brew-a-Drink & Loyalty Punch Card state
+  const [loyaltyState, setLoyaltyState] = useState<LoyaltyState>(() => getLoyaltyState());
+  const [cafeRefreshTick, setCafeRefreshTick] = useState<number>(0);
+
+  useEffect(() => {
+    const refreshCafe = () => {
+      setLoyaltyState(getLoyaltyState());
+      setCafeRefreshTick((t) => t + 1);
+    };
+    window.addEventListener(LOYALTY_UPDATED_EVENT, refreshCafe);
+    window.addEventListener(SESSIONS_UPDATED_EVENT, refreshCafe);
+    return () => {
+      window.removeEventListener(LOYALTY_UPDATED_EVENT, refreshCafe);
+      window.removeEventListener(SESSIONS_UPDATED_EVENT, refreshCafe);
+    };
+  }, []);
+
+  const effectiveDrink = useMemo(() => {
+    const selected = getBrewDrinkById(loyaltyState.selectedDrinkId);
+    if (
+      isDrinkUnlocked(selected, {
+        isSignedIn: Boolean(user),
+        completedCards: loyaltyState.completedCards,
+      })
+    ) {
+      return selected;
+    }
+    return getBrewDrinkById(DEFAULT_BREW_DRINK_ID);
+  }, [loyaltyState.selectedDrinkId, loyaltyState.completedCards, user]);
+
+  const todayTray = useMemo(() => {
+    void cafeRefreshTick;
+    return getTodayCafeTray(getCachedSessions());
+  }, [cafeRefreshTick]);
+
+  const dailyBaristaOrders = useMemo(() => {
+    void cafeRefreshTick;
+    return getDailyBaristaOrders(getCachedSessions(), loyaltyState);
+  }, [cafeRefreshTick, loyaltyState]);
 
   // Ensure logged-out guests cannot stay in signed-in views or drawers
   useEffect(() => {
@@ -209,6 +276,8 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     duration: number;
     sessionId: number;
     kind: SessionKind;
+    drinkId?: BrewDrinkId;
+    brewReward?: BrewRewardResult | null;
     suggestedBreakSeconds?: number;
     suggestedBreakIsLong?: boolean;
   } | null>(null);
@@ -414,11 +483,16 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
   }, [initialTime, timer]);
 
   const handleReset = useCallback(() => {
+    const totalPlanned = initialTime + extendedSecondsRef.current;
+    const currentElapsed = Math.max(0, totalPlanned - timer.timeRemaining);
+    if (sessionKind === 'focus' && !timer.isComplete && currentElapsed >= 60) {
+      recordSpilledDrink(effectiveDrink.id, currentElapsed);
+    }
     extendedSecondsRef.current = 0;
     setExtendedSeconds(0);
     completedDurationOverrideRef.current = null;
     timer.reset();
-  }, [timer]);
+  }, [initialTime, sessionKind, effectiveDrink.id, timer]);
 
   const handleCompleteActiveTask = () => {
     if (!activeTask) return;
@@ -510,6 +584,8 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       // Play selectable completion chime
       playCompletionChime();
 
+      let brewReward: BrewRewardResult | null = null;
+
       // Log the session to IndexedDB before updating cycle / opening summary
       if (sessionStartedAtRef.current) {
         const endedAt = Date.now();
@@ -518,7 +594,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           .filter((t) => t.completed && t.sessionId === timer.sessionId)
           .map((t) => t.id);
 
-        void logSession({
+        const newSession: FocusSession = {
           id: generateSessionId(),
           startedAt,
           endedAt,
@@ -526,8 +602,15 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           completed: true,
           taskIds: taskIds.length > 0 ? taskIds : undefined,
           kind: sessionKind,
-        });
+          drinkId: sessionKind === 'focus' ? effectiveDrink.id : undefined,
+        };
+
+        void logSession(newSession);
         loggedSessionIdRef.current = timer.sessionId;
+
+        if (sessionKind === 'focus') {
+          brewReward = recordBrewedSession(newSession, getCachedSessions());
+        }
 
         // Add focus minutes to the active task (focus sessions only)
         if (sessionKind === 'focus' && activeTaskId) {
@@ -568,6 +651,8 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           duration: effectiveDuration,
           sessionId: timer.sessionId,
           kind: 'focus',
+          drinkId: effectiveDrink.id,
+          brewReward,
           suggestedBreakSeconds,
           suggestedBreakIsLong: isLongBreakDue,
         });
@@ -597,6 +682,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     activeTaskId,
     activeTask,
     sessionKind,
+    effectiveDrink.id,
     completedFocusInCycle,
     cycleSettings,
     handleStartBreak,
@@ -659,6 +745,10 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           setIsCommandPaletteOpen(false);
         } else if (isSignInOpen) {
           setIsSignInOpen(false);
+        } else if (isDrinkPickerOpen) {
+          setIsDrinkPickerOpen(false);
+        } else if (isLoyaltyCardOpen) {
+          setIsLoyaltyCardOpen(false);
         } else if (isProfileOpen) {
           setIsProfileOpen(false);
         } else if (isShortcutsOpen) {
@@ -675,7 +765,14 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         return;
       }
 
-      if (isCommandPaletteOpen || isProfileOpen || isSignInOpen) return;
+      if (
+        isCommandPaletteOpen ||
+        isProfileOpen ||
+        isSignInOpen ||
+        isDrinkPickerOpen ||
+        isLoyaltyCardOpen
+      )
+        return;
       if (isEditableElement(e.target)) return;
       if (showAnalytics) return;
 
@@ -724,6 +821,8 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     handleExtendSession,
     isCommandPaletteOpen,
     isSignInOpen,
+    isDrinkPickerOpen,
+    isLoyaltyCardOpen,
     isProfileOpen,
     isSettingsOpen,
     isShortcutsOpen,
@@ -1226,6 +1325,44 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
 
     cmds.push(
       {
+        id: 'brew-pick-drink',
+        title: 'Choose Brew Drink',
+        subtitle: `Currently brewing: ${effectiveDrink.name}`,
+        category: 'Navigation & Data',
+        keywords: [
+          'brew',
+          'drink',
+          'menu',
+          'coffee',
+          'matcha',
+          'espresso',
+          'strawberry',
+          'cold brew',
+          'cortado',
+          'anime',
+          'kissaten',
+        ],
+        badge: effectiveDrink.name,
+        iconName: 'coffee',
+        onSelect: () => {
+          setShowAnalytics(false);
+          setIsDrinkPickerOpen(true);
+        },
+      },
+      {
+        id: 'loyalty-open-card',
+        title: 'Open Loyalty Punch Card',
+        subtitle: `${getCurrentCardStamps(loyaltyState)}/${STAMPS_PER_CARD} stamps · Card #${loyaltyState.completedCards + 1}`,
+        category: 'Navigation & Data',
+        keywords: ['loyalty', 'stamp', 'punch card', 'rewards', 'orders', 'tray', 'barista'],
+        badge: `${getCurrentCardStamps(loyaltyState)}/${STAMPS_PER_CARD}`,
+        iconName: 'sparkles',
+        onSelect: () => {
+          setShowAnalytics(false);
+          setIsLoyaltyCardOpen(true);
+        },
+      },
+      {
         id: 'nav-shortcuts',
         title: 'Show Keyboard Shortcuts',
         subtitle: 'View all keyboard shortcuts cheat sheet',
@@ -1285,6 +1422,8 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     isCloudConfigured,
     featureAccess.analytics,
     featureAccess.todoList,
+    effectiveDrink.name,
+    loyaltyState,
     handleReset,
     handleExtendSession,
     handleFinishEarly,
@@ -1334,6 +1473,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                     progressPercent={sessionProgressPercent}
                     sessionKind={sessionKind}
                     isRunning={timer.isRunning}
+                    drinkId={effectiveDrink.id}
                   />
                 </div>
               )}
@@ -1525,25 +1665,90 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                         </button>
                       )
                     )}
-                    {/* Cycle progress indicator */}
-                    <div
-                      className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-black/35 backdrop-blur-sm text-white/90 text-xs"
-                      title={`Long break after ${cycleSettings.sessionsPerCycle} focus sessions`}
-                    >
-                      <div className="flex items-center gap-1.5" aria-hidden="true">
-                        {cycleDots.map((filled, idx) => (
-                          <span
-                            key={idx}
-                            className={`w-2 h-2 rounded-full transition-colors ${
-                              filled ? 'bg-amber-400' : 'bg-white/35'
-                            }`}
-                          />
-                        ))}
+                    {/* Brew Drink Pill, Loyalty Punch Card Pill & Cycle Progress */}
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setIsDrinkPickerOpen(true)}
+                        className="inline-flex items-center gap-1.5 pl-2 pr-3 py-1 rounded-full bg-black/45 hover:bg-black/60 backdrop-blur-md border border-white/25 text-white text-xs font-medium shadow-md transition-all focus:outline-none focus:ring-2 focus:ring-amber-400"
+                        title="Pick which anime café drink to brew during your focus session"
+                        aria-label={`Choose drink to brew. Currently ${effectiveDrink.name}`}
+                      >
+                        <AnimeDrinkIcon
+                          drinkId={effectiveDrink.id}
+                          size={22}
+                          steaming={false}
+                          sparkles={false}
+                        />
+                        <span>Brewing: {effectiveDrink.name}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setIsLoyaltyCardOpen(true)}
+                        className="inline-flex items-center gap-1.5 pl-2 pr-3 py-1 rounded-full bg-amber-950/65 hover:bg-amber-950/80 backdrop-blur-md border border-amber-300/40 text-amber-100 text-xs font-semibold shadow-md transition-all focus:outline-none focus:ring-2 focus:ring-amber-400"
+                        title={`Loyalty Card #${loyaltyState.completedCards + 1}: ${getCurrentCardStamps(loyaltyState)} of ${STAMPS_PER_CARD} stamps`}
+                        aria-label={`Open Loyalty Punch Card (${getCurrentCardStamps(loyaltyState)} of ${STAMPS_PER_CARD} stamps)`}
+                      >
+                        <AnimeStampIcon filled={true} size={18} />
+                        <span className="tabular-nums">
+                          {getCurrentCardStamps(loyaltyState)}/{STAMPS_PER_CARD} Stamps
+                        </span>
+                      </button>
+
+                      <div
+                        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/35 backdrop-blur-sm text-white/90 text-xs"
+                        title={`Long break after ${cycleSettings.sessionsPerCycle} focus sessions`}
+                      >
+                        <div className="flex items-center gap-1.5" aria-hidden="true">
+                          {cycleDots.map((filled, idx) => (
+                            <span
+                              key={idx}
+                              className={`w-2 h-2 rounded-full transition-colors ${
+                                filled ? 'bg-amber-400' : 'bg-white/35'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                        <span className="font-medium tabular-nums">
+                          Cycle {completedFocusInCycle}/{cycleSettings.sessionsPerCycle}
+                        </span>
                       </div>
-                      <span className="font-medium tabular-nums">
-                        Cycle {completedFocusInCycle}/{cycleSettings.sessionsPerCycle}
-                      </span>
                     </div>
+
+                    {/* Today's Café Tray mini preview */}
+                    {todayTray.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setIsLoyaltyCardOpen(true)}
+                        className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-black/40 hover:bg-black/55 backdrop-blur-md border border-white/15 text-white/90 text-[11px] font-medium shadow transition-all focus:outline-none focus:ring-2 focus:ring-amber-400"
+                        title="View Today's Café Tray on your Loyalty Card"
+                        aria-label={`Today's Café Tray: ${todayTray.length} cup${todayTray.length === 1 ? '' : 's'}`}
+                      >
+                        <span className="text-amber-200/90 font-semibold">Today&apos;s Tray</span>
+                        <span className="flex items-center -space-x-1">
+                          {todayTray.slice(-8).map((item) => (
+                            <span
+                              key={item.id}
+                              className="inline-flex items-center justify-center rounded-full bg-white/10 p-0.5"
+                            >
+                              <AnimeDrinkIcon
+                                drinkId={item.drinkId}
+                                size={22}
+                                spilled={item.spilled}
+                                steaming={false}
+                                sparkles={false}
+                              />
+                            </span>
+                          ))}
+                        </span>
+                        {todayTray.length > 8 && (
+                          <span className="text-white/75 tabular-nums">
+                            +{todayTray.length - 8}
+                          </span>
+                        )}
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1772,6 +1977,27 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         onClose={() => setIsProfileOpen(false)}
       />
 
+      {/* Kissaten Anime Brew Drink Picker Modal */}
+      <DrinkPickerModal
+        isOpen={isDrinkPickerOpen}
+        onClose={() => setIsDrinkPickerOpen(false)}
+        selectedDrinkId={effectiveDrink.id}
+        onSelectDrink={(drinkId) => setSelectedBrewDrinkId(drinkId)}
+        isSignedIn={Boolean(user)}
+        completedCards={loyaltyState.completedCards}
+        onRequestSignIn={isCloudConfigured ? () => setIsSignInOpen(true) : undefined}
+      />
+
+      {/* Coffee Shop Loyalty Punch Card Modal */}
+      <LoyaltyCardModal
+        isOpen={isLoyaltyCardOpen}
+        onClose={() => setIsLoyaltyCardOpen(false)}
+        loyaltyState={loyaltyState}
+        dailyOrders={dailyBaristaOrders}
+        todayTray={todayTray}
+        onOpenDrinkPicker={() => setIsDrinkPickerOpen(true)}
+      />
+
       {/* Keyboard Shortcuts Modal */}
       <KeyboardShortcutsModal
         isOpen={isShortcutsOpen}
@@ -1795,12 +2021,18 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         sessionDurationSeconds={summary?.duration ?? 0}
         sessionId={summary?.sessionId ?? 0}
         sessionKind={summary?.kind ?? 'focus'}
+        drinkId={summary?.drinkId ?? effectiveDrink.id}
+        brewReward={summary?.brewReward}
         suggestedBreakSeconds={summary?.suggestedBreakSeconds}
         suggestedBreakIsLong={summary?.suggestedBreakIsLong}
         onClose={() => setSummary(null)}
         onStartBreak={handleStartBreak}
         onStartFocus={handleStartFocus}
         onOpenSignIn={() => setIsSignInOpen(true)}
+        onOpenLoyaltyCard={() => {
+          setSummary(null);
+          setIsLoyaltyCardOpen(true);
+        }}
       />
     </>
   );

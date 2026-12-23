@@ -1,5 +1,6 @@
 import Dexie, { Table } from 'dexie';
 import type { TodoItem, Project } from '../utils/todoUtils';
+import type { BrewDrinkId } from '../config/brewDrinks';
 
 export interface FocusSession {
   id: string;
@@ -9,6 +10,7 @@ export interface FocusSession {
   completed: boolean;       // true if ran to 00:00
   taskIds?: string[];       // todo IDs completed during this session
   kind?: 'focus' | 'break'; // future-proofing; undefined treated as 'focus'
+  drinkId?: BrewDrinkId;    // brewed anime café drink associated with this focus session
   updatedAt?: number;       // unix ms when record was last modified (cloud sync)
 }
 

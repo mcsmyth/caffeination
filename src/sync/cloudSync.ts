@@ -36,6 +36,16 @@ import {
 import { getStreakData } from '../utils/streakUtils';
 import { TodoItem } from '../utils/todoUtils';
 import { WAKE_LOCK_CHANGED_EVENT } from '../utils/wakeLockUtils';
+import { BrewDrinkId } from '../config/brewDrinks';
+import {
+  getLoyaltyState,
+  LOYALTY_UPDATED_EVENT,
+  LoyaltyState,
+  mergeLoyaltyStates,
+  sanitizeDrinkId,
+  sanitizeLoyaltyState,
+  saveLoyaltyState,
+} from '../utils/loyaltyUtils';
 import {
   applyRemotePreferences,
   collectLocalPreferences,
@@ -68,6 +78,7 @@ export interface UserProfileDoc {
   updatedAt: number;
   preferences: SyncedPreferences;
   stats: UserStatsDoc;
+  loyalty?: LoyaltyState;
 }
 
 export interface DailySummaryDoc {
@@ -100,6 +111,7 @@ export interface FirestoreSessionDoc {
   durationSeconds: number;
   completed: boolean;
   kind: 'focus' | 'break';
+  drinkId?: BrewDrinkId;
   updatedAt: number;
   taskIds?: string[];
 }
@@ -171,6 +183,10 @@ export const sanitizeSessionForFirestore = (session: FocusSession): FirestoreSes
     kind: session.kind === 'break' ? 'break' : 'focus',
     updatedAt,
   };
+
+  if (session.drinkId) {
+    docData.drinkId = sanitizeDrinkId(session.drinkId);
+  }
 
   if (Array.isArray(session.taskIds) && session.taskIds.length > 0) {
     docData.taskIds = session.taskIds
@@ -350,6 +366,7 @@ const sanitizeProfileForFirestore = (profile: UserProfileDoc): UserProfileDoc =>
       totalSessions: clampInt(profile.stats?.totalSessions, 0, 1000000, 0),
       updatedAt: clampInt(profile.stats?.updatedAt, 0, 9999999999999, now),
     },
+    loyalty: sanitizeLoyaltyState(profile.loyalty ?? getLoyaltyState(), now),
   };
 
   if (typeof profile.email === 'string' && profile.email.trim().length > 0) {
@@ -369,7 +386,7 @@ const sanitizeProfileForFirestore = (profile: UserProfileDoc): UserProfileDoc =>
  * Performs initial bidirectional merge on sign-in:
  * - Loads remote profile, todos, and sessions from Firestore.
  * - Merges local guest IndexedDB data with cloud data by ID (additive, newer updatedAt wins).
- * - Syncs preferences & lifetime stats and backfills dailySummaries.
+ * - Syncs preferences, loyalty punch card & lifetime stats and backfills dailySummaries.
  */
 export const reconcileOnSignIn = async (user: User): Promise<UserProfileDoc> => {
   if (!isFirebaseConfigured || !firestoreDb) {
@@ -431,6 +448,11 @@ export const reconcileOnSignIn = async (user: User): Promise<UserProfileDoc> => 
     effectivePrefs = localPrefs;
   }
 
+  const mergedLoyalty = mergeLoyaltyStates(getLoyaltyState(), remoteProfile?.loyalty);
+  withRemoteSyncGuard(() => {
+    saveLoyaltyState(mergedLoyalty, 'remote');
+  });
+
   const stats = computeLifetimeStats(
     mergedSessions,
     remoteProfile?.stats?.longestStreak ?? 0,
@@ -453,6 +475,7 @@ export const reconcileOnSignIn = async (user: User): Promise<UserProfileDoc> => 
     updatedAt: now,
     preferences: effectivePrefs,
     stats,
+    loyalty: mergedLoyalty,
   });
 
   const dailySummaries = buildDailySummaries(mergedSessions, mergedTodos, now);
@@ -491,7 +514,7 @@ export interface RealtimeSyncCallbacks {
 /**
  * Starts bidirectional realtime listeners for a signed-in user:
  * - Inbound: Firestore onSnapshot on profile, todos, and sessions.
- * - Outbound: Debounced sync on local todosUpdated, sessionsUpdated, and preference changes.
+ * - Outbound: Debounced sync on local todosUpdated, sessionsUpdated, loyaltyStateUpdated, and preference changes.
  */
 export const startRealtimeSync = (
   uid: string,
@@ -515,7 +538,7 @@ export const startRealtimeSync = (
 
   const unsubs: Unsubscribe[] = [];
 
-  // 1. Inbound: Profile & Preferences listener
+  // 1. Inbound: Profile, Preferences & Loyalty listener
   unsubs.push(
     onSnapshot(
       userDocRef,
@@ -529,6 +552,18 @@ export const startRealtimeSync = (
           const localTs = collectLocalPreferences().updatedAt;
           if (remote.preferences.updatedAt > localTs) {
             applyRemotePreferences(remote.preferences);
+          }
+        }
+        if (remote.loyalty) {
+          const localLoyalty = getLoyaltyState();
+          if (
+            remote.loyalty.updatedAt > localLoyalty.updatedAt ||
+            remote.loyalty.totalStamps > localLoyalty.totalStamps
+          ) {
+            const merged = mergeLoyaltyStates(localLoyalty, remote.loyalty);
+            withRemoteSyncGuard(() => {
+              saveLoyaltyState(merged, 'remote');
+            });
           }
         }
         if (remote.stats && remote.stats.longestStreak > getLocalLongestStreak()) {
@@ -598,7 +633,7 @@ export const startRealtimeSync = (
     )
   );
 
-  // 4. Outbound: Preferences sync (debounced)
+  // 4. Outbound: Preferences & Loyalty sync (debounced)
   const schedulePrefsPush = () => {
     if (!active || isApplyingRemoteSync()) return;
     if (prefsDebounceTimer) clearTimeout(prefsDebounceTimer);
@@ -618,6 +653,7 @@ export const startRealtimeSync = (
           updatedAt: now,
           preferences: prefs,
           stats,
+          loyalty: getLoyaltyState(),
         });
         await setDoc(userDocRef, updatedProfile);
         latestProfile = updatedProfile;
@@ -727,6 +763,7 @@ export const startRealtimeSync = (
         ...latestProfile,
         updatedAt: now,
         stats,
+        loyalty: getLoyaltyState(),
       });
       writes.push((b) => b.set(userDocRef, updatedProfile));
 
@@ -752,6 +789,12 @@ export const startRealtimeSync = (
     }
   };
 
+  const handleLoyaltyUpdated = (event: Event) => {
+    const custom = event as CustomEvent<{ source?: 'local' | 'remote' }>;
+    if (custom.detail?.source === 'remote') return;
+    schedulePrefsPush();
+  };
+
   const prefEvents = [
     GOAL_UPDATED_EVENT,
     'coffeeShopImageChanged',
@@ -771,6 +814,7 @@ export const startRealtimeSync = (
 
   window.addEventListener('todosUpdated', handleTodosUpdated);
   window.addEventListener(SESSIONS_UPDATED_EVENT, handleSessionsUpdated);
+  window.addEventListener(LOYALTY_UPDATED_EVENT, handleLoyaltyUpdated);
   prefEvents.forEach((evt) => window.addEventListener(evt, schedulePrefsPush));
   window.addEventListener('online', handleOnline);
   window.addEventListener('offline', handleOffline);
@@ -782,6 +826,7 @@ export const startRealtimeSync = (
     unsubs.forEach((u) => u());
     window.removeEventListener('todosUpdated', handleTodosUpdated);
     window.removeEventListener(SESSIONS_UPDATED_EVENT, handleSessionsUpdated);
+    window.removeEventListener(LOYALTY_UPDATED_EVENT, handleLoyaltyUpdated);
     prefEvents.forEach((evt) => window.removeEventListener(evt, schedulePrefsPush));
     window.removeEventListener('online', handleOnline);
     window.removeEventListener('offline', handleOffline);
