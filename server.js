@@ -1,6 +1,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const { handleAdminRequest } = require('./server/admin/http');
 
 const PORT = parseInt(process.env.PORT || '8080', 10);
 const BUILD_DIR = path.join(__dirname, 'build');
@@ -312,6 +313,16 @@ const serveFile = (res, filePath, cacheControl) => {
 const server = http.createServer((req, res) => {
   const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   let pathname = decodeURIComponent(reqUrl.pathname);
+
+  if (pathname === '/admin' || pathname.startsWith('/admin/') || pathname.startsWith('/api/admin')) {
+    Promise.resolve(handleAdminRequest(req, res, pathname, reqUrl.searchParams)).catch(() => {
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'admin_error' }));
+      }
+    });
+    return;
+  }
 
   if (pathname === '/healthz') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });

@@ -60,6 +60,7 @@ rules_version = '2';
 // - /users/{userId}/sessions/{sessionId} -> get, list, delete: owner only; create: owner only (id == sessionId && valid schema); update: owner only (id & startedAt immutable && valid schema)
 // - /users/{userId}/dailySummaries/{dateKey} -> get, list, delete: owner only; create: owner only (dateKey == doc ID && valid schema); update: owner only (dateKey immutable && valid schema)
 // - /users/{userId}/usageMetrics/{dateKey} -> get, list, delete: owner only; create: owner only (dateKey == doc ID && valid schema); update: owner only (dateKey immutable && valid schema)
+// - /adminAudit/{auditId} -> denied to all clients; written only by the Admin SDK backoffice
 // - All other paths -> denied by default.
 
 service cloud.firestore {
@@ -445,6 +446,10 @@ service cloud.firestore {
           && isValidUsageMetricsDaily(request.resource.data)
           && areImmutableFieldsUnchanged(['dateKey']);
       }
+    }
+
+    match /adminAudit/{auditId} {
+      allow read, write: if false;
     }
   }
 }
