@@ -45,7 +45,7 @@ export const DEFAULT_PRESETS = {
   SHORT_BREAK: 5 * 60,      // 5 minutes
   MEDIUM_BREAK: 15 * 60,    // 15 minutes
   POMODORO: 25 * 60,        // 25 minutes (classic)
-  EXTENDED: 30 * 60,        // 30 minutes
+  EXTENDED: 45 * 60,        // 45 minutes (deep focus)
 };
 
 /**
@@ -55,7 +55,7 @@ export const DEFAULT_PRESETS_MINUTES = {
   SHORT_BREAK: 5,
   MEDIUM_BREAK: 15,
   POMODORO: 25,
-  EXTENDED: 30,
+  EXTENDED: 45,
 };
 
 export type SessionKind = 'focus' | 'break';
