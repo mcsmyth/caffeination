@@ -51,7 +51,7 @@ rules_version = '2';
 //    - visits: number (required, 0..10000)
 //    - totalActiveSeconds: number (required, 0..86400)
 //    - pageSeconds: map (required, allowlisted view keys <= 10)
-//    - featureCounts: map (required, allowlisted feature keys <= 18)
+//    - featureCounts: map (required, allowlisted feature keys <= 21)
 //    - updatedAt: number (required, >= 0)
 //
 // Access Matrix (Strictly Private Per-User Isolation — No Public Profiles or Cross-User Access):
@@ -345,7 +345,7 @@ service cloud.firestore {
         && isOptionalBoundedNumber(data.pageSeconds, 'profile', 86400)
         && isOptionalBoundedNumber(data.pageSeconds, 'sign_in', 86400)
         && data.featureCounts is map
-        && data.featureCounts.size() <= 18
+        && data.featureCounts.size() <= 21
         && data.featureCounts.keys().hasOnly([
           'timer_start',
           'timer_complete',
@@ -364,7 +364,10 @@ service cloud.firestore {
           'music_toggle',
           'scene_change',
           'sign_in_prompt',
-          'analytics_view'
+          'sign_in_complete',
+          'analytics_view',
+          'feedback_submit',
+          'waitlist_signup'
         ])
         && isOptionalBoundedNumber(data.featureCounts, 'timer_start', 100000)
         && isOptionalBoundedNumber(data.featureCounts, 'timer_complete', 100000)
@@ -383,7 +386,10 @@ service cloud.firestore {
         && isOptionalBoundedNumber(data.featureCounts, 'music_toggle', 100000)
         && isOptionalBoundedNumber(data.featureCounts, 'scene_change', 100000)
         && isOptionalBoundedNumber(data.featureCounts, 'sign_in_prompt', 100000)
+        && isOptionalBoundedNumber(data.featureCounts, 'sign_in_complete', 100000)
         && isOptionalBoundedNumber(data.featureCounts, 'analytics_view', 100000)
+        && isOptionalBoundedNumber(data.featureCounts, 'feedback_submit', 100000)
+        && isOptionalBoundedNumber(data.featureCounts, 'waitlist_signup', 100000)
         && data.updatedAt is number && data.updatedAt >= 0;
     }
 

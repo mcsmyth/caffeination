@@ -28,9 +28,12 @@ const MIME_TYPES = {
 // ==================== Privacy-First Soft-Launch Telemetry Ingestion ====================
 
 const MAX_METRICS_BODY_BYTES = 8 * 1024;
+const MAX_FEEDBACK_BODY_BYTES = 4 * 1024;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_PER_IP = 120;
+const FEEDBACK_RATE_LIMIT_MAX_PER_IP = 15;
 const rateBuckets = new Map();
+const feedbackRateBuckets = new Map();
 
 const ALLOWED_PAGES = new Set([
   'timer_idle',
@@ -63,32 +66,54 @@ const ALLOWED_FEATURES = new Set([
   'music_toggle',
   'scene_change',
   'sign_in_prompt',
+  'sign_in_complete',
   'analytics_view',
+  'feedback_submit',
+  'waitlist_signup',
 ]);
 
+const ALLOWED_SIGN_IN_SOURCES = new Set([
+  'header_button',
+  'custom_time',
+  'todo_list',
+  'drink_unlock',
+  'settings',
+  'session_summary',
+  'command_palette',
+  'other',
+]);
+
+const ALLOWED_FEEDBACK_KINDS = new Set(['feedback', 'bug', 'ios_waitlist']);
 const ALLOWED_EVENT_TYPES = new Set(['visit', 'page_time', 'feature']);
 const ALLOWED_VIEWPORTS = new Set(['mobile', 'tablet', 'desktop']);
 const ALLOWED_AUTH_STATES = new Set(['guest', 'signed_in']);
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const SAFE_HOST_RE = /^[a-zA-Z0-9.-]{1,120}$/;
+const SAFE_EMAIL_RE = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
-const isRateLimited = (ip) => {
+const checkRateLimit = (buckets, ip, limit) => {
   const now = Date.now();
-  if (rateBuckets.size > 5000) {
-    for (const [key, entry] of rateBuckets.entries()) {
+  if (buckets.size > 5000) {
+    for (const [key, entry] of buckets.entries()) {
       if (now - entry.windowStart > RATE_LIMIT_WINDOW_MS) {
-        rateBuckets.delete(key);
+        buckets.delete(key);
       }
     }
   }
-  const current = rateBuckets.get(ip);
+  const current = buckets.get(ip);
   if (!current || now - current.windowStart > RATE_LIMIT_WINDOW_MS) {
-    rateBuckets.set(ip, { windowStart: now, count: 1 });
+    buckets.set(ip, { windowStart: now, count: 1 });
     return false;
   }
   current.count += 1;
-  return current.count > RATE_LIMIT_MAX_PER_IP;
+  return current.count > limit;
 };
+
+const getClientIp = (req) =>
+  (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
+    .toString()
+    .split(',')[0]
+    .trim();
 
 const sanitizeMetricEvent = (raw) => {
   if (!raw || typeof raw !== 'object') return null;
@@ -108,6 +133,12 @@ const sanitizeMetricEvent = (raw) => {
   if (raw.type === 'visit') {
     if (typeof raw.referrerHost === 'string' && SAFE_HOST_RE.test(raw.referrerHost)) {
       event.referrerHost = raw.referrerHost;
+    }
+    if (typeof raw.isReturning === 'boolean') {
+      event.isReturning = raw.isReturning;
+    }
+    if (typeof raw.daysSinceFirstVisit === 'number' && Number.isFinite(raw.daysSinceFirstVisit)) {
+      event.daysSinceFirstVisit = Math.max(0, Math.min(3650, Math.round(raw.daysSinceFirstVisit)));
     }
     return event;
   }
@@ -130,31 +161,23 @@ const sanitizeMetricEvent = (raw) => {
       : 1;
     event.feature = raw.feature;
     event.count = count;
+    if (typeof raw.source === 'string' && ALLOWED_SIGN_IN_SOURCES.has(raw.source)) {
+      event.source = raw.source;
+    }
     return event;
   }
 
   return null;
 };
 
-const handleMetricsIngest = (req, res) => {
-  const clientIp = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
-    .toString()
-    .split(',')[0]
-    .trim();
-
-  if (isRateLimited(clientIp)) {
-    res.writeHead(429, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ error: 'rate_limited' }));
-    return;
-  }
-
+const readJsonBody = (req, res, maxBytes, onParsed) => {
   let bodyBytes = 0;
   const chunks = [];
   let aborted = false;
 
   req.on('data', (chunk) => {
     bodyBytes += chunk.length;
-    if (bodyBytes > MAX_METRICS_BODY_BYTES) {
+    if (bodyBytes > maxBytes) {
       aborted = true;
       res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ error: 'payload_too_large' }));
@@ -169,25 +192,100 @@ const handleMetricsIngest = (req, res) => {
     try {
       const rawText = Buffer.concat(chunks).toString('utf8');
       const parsed = JSON.parse(rawText);
-      const events = Array.isArray(parsed?.events)
-        ? parsed.events.slice(0, 30)
-        : parsed && typeof parsed === 'object'
-          ? [parsed]
-          : [];
-
-      for (const item of events) {
-        const clean = sanitizeMetricEvent(item);
-        if (clean) {
-          // Structured JSON stdout is automatically indexed by Google Cloud Logging
-          console.log(JSON.stringify(clean));
-        }
-      }
-      res.writeHead(204);
-      res.end();
+      onParsed(parsed);
     } catch {
       res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ error: 'invalid_json' }));
     }
+  });
+};
+
+const handleMetricsIngest = (req, res) => {
+  if (checkRateLimit(rateBuckets, getClientIp(req), RATE_LIMIT_MAX_PER_IP)) {
+    res.writeHead(429, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: 'rate_limited' }));
+    return;
+  }
+
+  readJsonBody(req, res, MAX_METRICS_BODY_BYTES, (parsed) => {
+    const events = Array.isArray(parsed?.events)
+      ? parsed.events.slice(0, 30)
+      : parsed && typeof parsed === 'object'
+        ? [parsed]
+        : [];
+
+    for (const item of events) {
+      const clean = sanitizeMetricEvent(item);
+      if (clean) {
+        // Structured JSON stdout is automatically indexed by Google Cloud Logging
+        console.log(JSON.stringify(clean));
+      }
+    }
+    res.writeHead(204);
+    res.end();
+  });
+};
+
+const handleFeedbackIngest = (req, res) => {
+  if (checkRateLimit(feedbackRateBuckets, getClientIp(req), FEEDBACK_RATE_LIMIT_MAX_PER_IP)) {
+    res.writeHead(429, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: 'rate_limited' }));
+    return;
+  }
+
+  readJsonBody(req, res, MAX_FEEDBACK_BODY_BYTES, (parsed) => {
+    if (!parsed || typeof parsed !== 'object' || !ALLOWED_FEEDBACK_KINDS.has(parsed.kind)) {
+      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: 'invalid_kind' }));
+      return;
+    }
+
+    const kind = parsed.kind;
+    const rawEmail = typeof parsed.email === 'string' ? parsed.email.trim().slice(0, 254) : '';
+    const rawMessage = typeof parsed.message === 'string' ? parsed.message.trim().slice(0, 1000) : '';
+    const rating =
+      typeof parsed.rating === 'number' && Number.isFinite(parsed.rating)
+        ? Math.max(1, Math.min(5, Math.round(parsed.rating)))
+        : undefined;
+
+    if (kind === 'ios_waitlist') {
+      if (!SAFE_EMAIL_RE.test(rawEmail)) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'valid_email_required' }));
+        return;
+      }
+    } else {
+      if (!rawMessage && rating === undefined) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'message_or_rating_required' }));
+        return;
+      }
+      if (rawEmail && !SAFE_EMAIL_RE.test(rawEmail)) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'invalid_email' }));
+        return;
+      }
+    }
+
+    const entry = {
+      severity: 'INFO',
+      logType: kind === 'ios_waitlist' ? 'caffeination_ios_waitlist' : 'caffeination_feedback',
+      kind,
+      authState: ALLOWED_AUTH_STATES.has(parsed.authState) ? parsed.authState : 'guest',
+      viewport: ALLOWED_VIEWPORTS.has(parsed.viewport) ? parsed.viewport : 'desktop',
+      visitorId:
+        typeof parsed.visitorId === 'string' && SAFE_ID_RE.test(parsed.visitorId)
+          ? parsed.visitorId
+          : 'anon',
+      ts: Date.now(),
+    };
+    if (rawEmail) entry.email = rawEmail;
+    if (rawMessage) entry.message = rawMessage;
+    if (rating !== undefined) entry.rating = rating;
+
+    console.log(JSON.stringify(entry));
+    res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ ok: true }));
   });
 };
 
@@ -231,18 +329,34 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (pathname === '/api/feedback') {
+    if (req.method === 'POST') {
+      handleFeedbackIngest(req, res);
+      return;
+    }
+    res.writeHead(405, { Allow: 'POST', 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: 'method_not_allowed' }));
+    return;
+  }
+
   // Prevent path traversal outside build/
   const safePath = path.normalize(pathname).replace(/^(\.\.[/\\])+/, '');
   const candidate = path.join(BUILD_DIR, safePath);
 
   if (candidate.startsWith(BUILD_DIR) && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
     const isImmutableStatic = pathname.startsWith('/static/');
+    const isLongLivedMedia =
+      pathname.startsWith('/images/') ||
+      pathname.startsWith('/music/') ||
+      pathname === '/og-preview.jpg';
     const isServiceWorker = pathname === '/sw.js';
     const cacheHeader = isServiceWorker
       ? 'no-cache'
       : isImmutableStatic
         ? 'public, max-age=31536000, immutable'
-        : 'public, max-age=3600';
+        : isLongLivedMedia
+          ? 'public, max-age=604800'
+          : 'public, max-age=3600';
     serveFile(res, candidate, cacheHeader);
     return;
   }

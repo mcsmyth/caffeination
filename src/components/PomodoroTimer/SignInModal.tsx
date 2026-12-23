@@ -16,6 +16,7 @@ import { useAuth } from '../../contexts/AuthContext';
 interface SignInModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onOpenWaitlist?: () => void;
 }
 
 const GoogleMark: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
@@ -39,7 +40,11 @@ const GoogleMark: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' })
   </svg>
 );
 
-export const SignInModal: React.FC<SignInModalProps> = ({ isOpen, onClose }) => {
+export const SignInModal: React.FC<SignInModalProps> = ({
+  isOpen,
+  onClose,
+  onOpenWaitlist,
+}) => {
   const {
     user,
     authError,
@@ -226,10 +231,24 @@ export const SignInModal: React.FC<SignInModalProps> = ({ isOpen, onClose }) => 
               </button>
             </div>
 
-            {/* Privacy Footer */}
-            <div className="pt-3 border-t border-gray-100 dark:border-gray-800 flex items-center justify-center gap-1.5 text-[11px] text-gray-400 dark:text-gray-500">
-              <Lock className="w-3 h-3" />
-              <span>Private by default — your profile &amp; stats are visible only to you.</span>
+            {/* Privacy & iOS Waitlist Footer */}
+            <div className="pt-3 border-t border-gray-100 dark:border-gray-800 space-y-2 text-center">
+              <div className="flex items-center justify-center gap-1.5 text-[11px] text-gray-400 dark:text-gray-500">
+                <Lock className="w-3 h-3" />
+                <span>Private by default — your profile &amp; stats are visible only to you.</span>
+              </div>
+              {onOpenWaitlist && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenWaitlist();
+                  }}
+                  className="text-[11px] font-medium text-amber-600 dark:text-amber-400 hover:underline"
+                >
+                  Coming soon to iOS ($1.99) — Join the waitlist →
+                </button>
+              )}
             </div>
           </div>
         </div>

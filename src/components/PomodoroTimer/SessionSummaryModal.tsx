@@ -14,6 +14,7 @@ import { getDailyGoalMinutes, getTodayFocusSeconds } from '../../utils/goalsUtil
 import { secondsToMinutes, SessionKind } from '../../utils/timerUtils';
 import { getTaskNote, setTaskNote } from '../../utils/taskTextUtils';
 import { AnimeDrinkIcon, AnimeStampIcon } from './AnimeDrinkIcon';
+import { FeedbackModalTab } from './FeedbackWaitlistModal';
 
 interface SessionSummaryModalProps {
   isOpen: boolean;
@@ -30,6 +31,7 @@ interface SessionSummaryModalProps {
   onStartFocus?: () => void;
   onOpenSignIn?: () => void;
   onOpenLoyaltyCard?: () => void;
+  onOpenFeedback?: (tab: FeedbackModalTab) => void;
 }
 
 const formatDuration = (seconds: number): string => {
@@ -56,6 +58,7 @@ export const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
   onStartFocus,
   onOpenSignIn,
   onOpenLoyaltyCard,
+  onOpenFeedback,
 }) => {
   const { user, isConfigured: isCloudConfigured, signInWithGoogle } = useAuth();
   const access = getFeatureAccess(Boolean(user));
@@ -372,6 +375,32 @@ export const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
                 Done
               </button>
             </div>
+
+            {onOpenFeedback && (
+              <div className="pt-2 border-t border-gray-100 dark:border-gray-800 flex items-center justify-center gap-3 text-[11px] text-gray-500 dark:text-gray-400">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenFeedback('feedback');
+                  }}
+                  className="hover:text-amber-600 dark:hover:text-amber-400 transition-colors"
+                >
+                  Share feedback
+                </button>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenFeedback('waitlist');
+                  }}
+                  className="hover:text-amber-600 dark:hover:text-amber-400 transition-colors"
+                >
+                  Join iOS app waitlist
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>

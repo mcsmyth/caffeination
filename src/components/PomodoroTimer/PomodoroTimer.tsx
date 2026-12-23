@@ -78,6 +78,7 @@ import {
   updateLiveFavicon,
 } from '../../utils/pipAndFaviconUtils';
 import { MiniTimerPiP } from './MiniTimerPiP';
+import { FeedbackModalTab, FeedbackWaitlistModal } from './FeedbackWaitlistModal';
 import {
   enterPageView,
   flushActivePageTime,
@@ -85,6 +86,7 @@ import {
   MetricPageKey,
   recordSiteVisit,
   setMetricsAuthContext,
+  SignInTriggerSource,
   trackFeatureUsage,
 } from '../../utils/metricsUtils';
 import { FocusSession } from '../../db/db';
@@ -242,6 +244,14 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
   const [isTodoPanelOpen, setIsTodoPanelOpen] = useState<boolean>(false);
   const [showAnalytics, setShowAnalytics] = useState<boolean>(false);
   const [analyticsInitialTab, setAnalyticsInitialTab] = useState<AnalyticsViewTab>('sessions');
+  const [feedbackModalTab, setFeedbackModalTab] = useState<FeedbackModalTab | null>(null);
+  const signInSourceRef = useRef<SignInTriggerSource>('other');
+
+  const openSignInModal = useCallback((source: SignInTriggerSource) => {
+    signInSourceRef.current = source;
+    setIsSignInOpen(true);
+    trackFeatureUsage('sign_in_prompt', 1, Date.now(), source);
+  }, []);
   const [resetConfirm, setResetConfirm] = useState<{
     elapsedSeconds: number;
     drinkId: BrewDrinkId;
@@ -563,6 +573,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       isCommandPaletteOpen ||
       isTodoPanelOpen ||
       isQuickCaptureOpen ||
+      feedbackModalTab !== null ||
       resetConfirm !== null ||
       summary !== null;
 
@@ -604,6 +615,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     isCommandPaletteOpen,
     isTodoPanelOpen,
     isQuickCaptureOpen,
+    feedbackModalTab,
     resetConfirm,
     summary,
   ]);
@@ -885,7 +897,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         seconds === DEFAULT_PRESETS.MEDIUM_BREAK;
 
       if (!featureAccess.customTime && !isFreePreset) {
-        setIsSignInOpen(true);
+        openSignInModal('custom_time');
         return;
       }
 
@@ -906,7 +918,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       setAutoStartTick((t) => t + 1);
       trackFeatureUsage(isFreePreset ? 'preset_change' : 'custom_time_set');
     },
-    [featureAccess.customTime, timer]
+    [featureAccess.customTime, openSignInModal, timer]
   );
 
   const handleCopyStandup = useCallback(async () => {
@@ -968,6 +980,8 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       if (e.key === 'Escape') {
         if (resetConfirm !== null) {
           setResetConfirm(null);
+        } else if (feedbackModalTab !== null) {
+          setFeedbackModalTab(null);
         } else if (isQuickCaptureOpen) {
           setIsQuickCaptureOpen(false);
         } else if (isCommandPaletteOpen) {
@@ -996,6 +1010,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
 
       if (
         resetConfirm !== null ||
+        feedbackModalTab !== null ||
         isQuickCaptureOpen ||
         isCommandPaletteOpen ||
         isProfileOpen ||
@@ -1055,6 +1070,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     handleReset,
     handleExtendSession,
     resetConfirm,
+    feedbackModalTab,
     isQuickCaptureOpen,
     isCommandPaletteOpen,
     isSignInOpen,
@@ -1119,9 +1135,23 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
   }, []);
 
   // Keep telemetry auth tag & Firestore daily rollup sync aligned with signed-in user
+  // Also record sign_in_complete with trigger source when a guest completes Google Sign-In
+  const authReadyRef = useRef<boolean>(false);
+  const prevAuthUidRef = useRef<string | null>(null);
   useEffect(() => {
     setMetricsAuthContext(user?.uid ?? null);
-  }, [user?.uid]);
+    if (authLoading) return;
+    if (!authReadyRef.current) {
+      authReadyRef.current = true;
+      prevAuthUidRef.current = user?.uid ?? null;
+      return;
+    }
+    if (user?.uid && !prevAuthUidRef.current) {
+      trackFeatureUsage('sign_in_complete', 1, Date.now(), signInSourceRef.current);
+      signInSourceRef.current = 'other';
+    }
+    prevAuthUidRef.current = user?.uid ?? null;
+  }, [user?.uid, authLoading]);
 
   // Track active foreground page / view duration
   useEffect(() => {
@@ -1169,22 +1199,19 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
   const prevModalTelemetryRef = useRef({
     loyalty: false,
     palette: false,
-    signIn: false,
     analytics: false,
   });
   useEffect(() => {
     const prev = prevModalTelemetryRef.current;
     if (isLoyaltyCardOpen && !prev.loyalty) trackFeatureUsage('loyalty_view');
     if (isCommandPaletteOpen && !prev.palette) trackFeatureUsage('command_palette');
-    if (isSignInOpen && !prev.signIn) trackFeatureUsage('sign_in_prompt');
     if (showAnalytics && !prev.analytics) trackFeatureUsage('analytics_view');
     prevModalTelemetryRef.current = {
       loyalty: isLoyaltyCardOpen,
       palette: isCommandPaletteOpen,
-      signIn: isSignInOpen,
       analytics: showAnalytics,
     };
-  }, [isLoyaltyCardOpen, isCommandPaletteOpen, isSignInOpen, showAnalytics]);
+  }, [isLoyaltyCardOpen, isCommandPaletteOpen, showAnalytics]);
 
   // Dynamic SVG browser-tab favicon showing live progress ring
   useEffect(() => {
@@ -1648,7 +1675,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           ],
           iconName: 'login',
           onSelect: () => {
-            setIsSignInOpen(true);
+            openSignInModal('command_palette');
           },
         });
       }
@@ -1784,6 +1811,28 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         },
       },
       {
+        id: 'nav-feedback',
+        title: 'Send Feedback or Report Bug',
+        subtitle: 'Share ideas, rough edges, or feature requests with the Caffeination team',
+        category: 'Navigation & Data',
+        keywords: ['feedback', 'bug', 'issue', 'suggestion', 'idea', 'contact', 'support'],
+        iconName: 'sparkles',
+        onSelect: () => {
+          setFeedbackModalTab('feedback');
+        },
+      },
+      {
+        id: 'nav-ios-waitlist',
+        title: 'Join iOS App Waitlist ($1.99)',
+        subtitle: 'Get notified when Caffeination for iOS (Live Activities & Dynamic Island) launches',
+        category: 'Navigation & Data',
+        keywords: ['ios', 'iphone', 'app store', 'mobile', 'waitlist', 'notify', 'native'],
+        iconName: 'sparkles',
+        onSelect: () => {
+          setFeedbackModalTab('waitlist');
+        },
+      },
+      {
         id: 'nav-shortcuts',
         title: 'Show Keyboard Shortcuts',
         subtitle: 'View all keyboard shortcuts cheat sheet',
@@ -1892,7 +1941,16 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     />
   );
 
-  // Show analytics view if requested and signed in (keep Spotlight CommandPalette & PiP accessible here too)
+  const feedbackModal = (
+    <FeedbackWaitlistModal
+      isOpen={feedbackModalTab !== null}
+      initialTab={feedbackModalTab ?? 'feedback'}
+      defaultEmail={user?.email ?? ''}
+      onClose={() => setFeedbackModalTab(null)}
+    />
+  );
+
+  // Show analytics view if requested and signed in (keep Spotlight CommandPalette, PiP & Feedback accessible here too)
   if (showAnalytics && featureAccess.analytics) {
     return (
       <>
@@ -1907,6 +1965,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           onQuickAddTask={handleQuickAddTask}
           onStartDuration={handleStartDuration}
         />
+        {feedbackModal}
         {pipPortal}
       </>
     );
@@ -2176,7 +2235,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                     isCloudConfigured && (
                       <button
                         type="button"
-                        onClick={() => setIsSignInOpen(true)}
+                        onClick={() => openSignInModal('header_button')}
                         className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-full hig-glass-interactive text-white/90 hover:text-white text-xs font-medium focus:outline-none focus:ring-2 focus:ring-amber-400/75"
                         aria-label="Open sign in dialog"
                       >
@@ -2198,7 +2257,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                   onSetCustomTime={handleCustomTimeSet}
                   customTime={customTime}
                   customTimeLocked={!featureAccess.customTime}
-                  onRequestSignIn={() => setIsSignInOpen(true)}
+                  onRequestSignIn={() => openSignInModal('custom_time')}
                 />
 
                 {/* Hero Clock + Quiet Ends-At Time */}
@@ -2282,7 +2341,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
                   isCloudConfigured && (
                     <button
                       type="button"
-                      onClick={() => setIsSignInOpen(true)}
+                      onClick={() => openSignInModal('todo_list')}
                       className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-full bg-black/25 hover:bg-black/40 backdrop-blur-md border border-white/10 text-white/45 hover:text-white/75 text-xs font-medium transition-all focus:outline-none focus:ring-2 focus:ring-amber-400/60"
                       aria-label="Sign in to unlock Todo List and task tracking"
                       title="Sign in to organize focus tasks"
@@ -2403,7 +2462,11 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         }}
         onOpenSignIn={() => {
           setIsSettingsOpen(false);
-          setIsSignInOpen(true);
+          openSignInModal('settings');
+        }}
+        onOpenFeedback={(tab) => {
+          setIsSettingsOpen(false);
+          setFeedbackModalTab(tab);
         }}
       />
 
@@ -2411,6 +2474,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       <SignInModal
         isOpen={isSignInOpen}
         onClose={() => setIsSignInOpen(false)}
+        onOpenWaitlist={() => setFeedbackModalTab('waitlist')}
       />
 
       {/* Private User Profile & Cloud Sync Modal */}
@@ -2430,7 +2494,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         }}
         isSignedIn={Boolean(user)}
         completedCards={loyaltyState.completedCards}
-        onRequestSignIn={isCloudConfigured ? () => setIsSignInOpen(true) : undefined}
+        onRequestSignIn={isCloudConfigured ? () => openSignInModal('drink_unlock') : undefined}
       />
 
       {/* Coffee Shop Loyalty Punch Card Modal */}
@@ -2475,12 +2539,16 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         onClose={() => setSummary(null)}
         onStartBreak={handleStartBreak}
         onStartFocus={handleStartFocus}
-        onOpenSignIn={() => setIsSignInOpen(true)}
+        onOpenSignIn={() => openSignInModal('session_summary')}
         onOpenLoyaltyCard={() => {
           setSummary(null);
           setIsLoyaltyCardOpen(true);
         }}
+        onOpenFeedback={(tab) => setFeedbackModalTab(tab)}
       />
+
+      {/* Soft-Launch Feedback & Native iOS Waitlist Modal */}
+      {feedbackModal}
 
       {/* 1-Keystroke "Park a Distraction" Quick Capture Pill (Q) */}
       {isQuickCaptureOpen && featureAccess.todoList && (
