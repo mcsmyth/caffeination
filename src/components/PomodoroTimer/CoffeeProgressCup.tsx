@@ -27,7 +27,7 @@ export const CoffeeProgressCup: React.FC<CoffeeProgressCupProps> = ({
 
   return (
     <div
-      className="flex items-center gap-2.5 pl-2 pr-3.5 py-1.5 rounded-full bg-black/50 backdrop-blur-md border border-white/25 text-white shadow-xl"
+      className="flex items-center gap-2.5 pl-2 pr-3.5 py-1.5 rounded-full bg-black/35 backdrop-blur-md border border-white/15 text-white shadow-lg"
       title={
         sessionKind === 'break'
           ? `Break progress: ${Math.round(clamped)}%`

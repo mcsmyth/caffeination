@@ -10,13 +10,14 @@ import { useAuth } from '../../contexts/AuthContext';
 
 interface AccountMenuProps {
   onOpenProfile: () => void;
+  inline?: boolean;
 }
 
 /**
- * Top-right profile pill shown ONLY for signed-in users.
- * Logged-out users have a clean top-right area and sign in via the SignInModal.
+ * Profile pill shown ONLY for signed-in users.
+ * Supports inline placement inside the unified top bar or fixed top-right fallback.
  */
-export const AccountMenu: React.FC<AccountMenuProps> = ({ onOpenProfile }) => {
+export const AccountMenu: React.FC<AccountMenuProps> = ({ onOpenProfile, inline = false }) => {
   const {
     user,
     profile,
@@ -38,7 +39,7 @@ export const AccountMenu: React.FC<AccountMenuProps> = ({ onOpenProfile }) => {
       case 'synced':
         return <Cloud className="w-3.5 h-3.5 text-emerald-400" aria-label="Synced" />;
       case 'offline':
-        return <CloudOff className="w-3.5 h-3.5 text-gray-300" aria-label="Offline" />;
+        return <CloudOff className="w-3.5 h-3.5 text-white/50" aria-label="Offline" />;
       case 'error':
         return <AlertCircle className="w-3.5 h-3.5 text-red-400" aria-label="Sync error" />;
       default:
@@ -46,33 +47,43 @@ export const AccountMenu: React.FC<AccountMenuProps> = ({ onOpenProfile }) => {
     }
   };
 
+  const button = (
+    <button
+      type="button"
+      onClick={onOpenProfile}
+      className="flex items-center gap-2 h-9 pl-1.5 pr-3 rounded-full bg-black/35 hover:bg-black/50 backdrop-blur-md border border-white/15 text-white shadow-md transition-all focus:outline-none focus:ring-2 focus:ring-amber-400/70"
+      aria-label="Open user profile"
+      title={`Signed in as ${displayName} (${syncState})`}
+    >
+      {avatarUrl ? (
+        <img
+          src={avatarUrl}
+          alt={displayName}
+          onError={() => setImgFailed(true)}
+          referrerPolicy="no-referrer"
+          className="w-6 h-6 rounded-full object-cover ring-1 ring-white/30"
+        />
+      ) : (
+        <span className="w-6 h-6 rounded-full bg-amber-500/90 text-white flex items-center justify-center text-xs font-bold">
+          <UserIcon className="w-3.5 h-3.5" />
+        </span>
+      )}
+      <span className="hidden sm:inline text-xs font-medium max-w-[110px] truncate">
+        {displayName}
+      </span>
+      <span className="flex items-center" title={`Cloud sync: ${syncState}`}>
+        {renderSyncIndicator()}
+      </span>
+    </button>
+  );
+
+  if (inline) {
+    return button;
+  }
+
   return (
     <div className="fixed top-4 right-4 z-30 flex flex-col items-end gap-2 max-w-[90vw]">
-      <button
-        type="button"
-        onClick={onOpenProfile}
-        className="flex items-center gap-2.5 pl-1.5 pr-3.5 py-1.5 rounded-full bg-black/50 hover:bg-black/65 backdrop-blur-md border border-white/25 text-white shadow-lg transition-all focus:outline-none focus:ring-2 focus:ring-white/50"
-        aria-label="Open user profile"
-        title={`Signed in as ${displayName}`}
-      >
-        {avatarUrl ? (
-          <img
-            src={avatarUrl}
-            alt={displayName}
-            onError={() => setImgFailed(true)}
-            referrerPolicy="no-referrer"
-            className="w-7 h-7 rounded-full object-cover ring-1 ring-white/40"
-          />
-        ) : (
-          <span className="w-7 h-7 rounded-full bg-amber-500/90 text-white flex items-center justify-center text-xs font-bold">
-            <UserIcon className="w-4 h-4" />
-          </span>
-        )}
-        <span className="text-sm font-medium max-w-[130px] truncate">{displayName}</span>
-        <span className="flex items-center" title={`Cloud sync: ${syncState}`}>
-          {renderSyncIndicator()}
-        </span>
-      </button>
+      {button}
     </div>
   );
 };

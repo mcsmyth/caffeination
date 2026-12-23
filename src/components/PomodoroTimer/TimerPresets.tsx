@@ -42,11 +42,11 @@ export const TimerPresets: React.FC<TimerPresetsProps> = ({
     }
   }, [isEditingCustom]);
 
-  const presets: Array<{ label: string; minutes: number; color: string; kind: SessionKind }> = [
-    { label: 'Short Break', minutes: DEFAULT_PRESETS_MINUTES.SHORT_BREAK, color: 'bg-blue-500 hover:bg-blue-600', kind: 'break' },
-    { label: 'Medium Break', minutes: DEFAULT_PRESETS_MINUTES.MEDIUM_BREAK, color: 'bg-indigo-500 hover:bg-indigo-600', kind: 'break' },
-    { label: 'Pomodoro', minutes: DEFAULT_PRESETS_MINUTES.POMODORO, color: 'bg-red-500 hover:bg-red-600', kind: 'focus' },
-    { label: 'Extended', minutes: DEFAULT_PRESETS_MINUTES.EXTENDED, color: 'bg-purple-500 hover:bg-purple-600', kind: 'focus' },
+  const presets: Array<{ label: string; minutes: number; kind: SessionKind }> = [
+    { label: 'Focus', minutes: DEFAULT_PRESETS_MINUTES.POMODORO, kind: 'focus' },
+    { label: 'Deep Focus', minutes: DEFAULT_PRESETS_MINUTES.EXTENDED, kind: 'focus' },
+    { label: 'Short Break', minutes: DEFAULT_PRESETS_MINUTES.SHORT_BREAK, kind: 'break' },
+    { label: 'Long Break', minutes: DEFAULT_PRESETS_MINUTES.MEDIUM_BREAK, kind: 'break' },
   ];
 
   const handleCustomClick = () => {
@@ -55,7 +55,6 @@ export const TimerPresets: React.FC<TimerPresetsProps> = ({
       return;
     }
     if (!isEditingCustom) {
-      // First select the custom time, then enter edit mode
       const seconds = minutesToSeconds(customMinutes);
       if (customMinutes >= 1 && customMinutes <= 60) {
         onSelectPreset(seconds, 'focus');
@@ -68,7 +67,7 @@ export const TimerPresets: React.FC<TimerPresetsProps> = ({
     if (e) {
       e.preventDefault();
     }
-    
+
     if (customMinutes >= 1 && customMinutes <= 60) {
       const seconds = minutesToSeconds(customMinutes);
       onSetCustomTime(seconds);
@@ -103,50 +102,51 @@ export const TimerPresets: React.FC<TimerPresetsProps> = ({
     selectedTime === minutesToSeconds(preset.minutes) &&
     (selectedKind === undefined || selectedKind === preset.kind);
 
-  const isCustomSelected = !customTimeLocked && selectedTime === customTime && !presets.some(matchesPreset);
+  const isCustomSelected =
+    !customTimeLocked && selectedTime === customTime && !presets.some(matchesPreset);
 
   return (
-    <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mt-6">
-      {presets.map((preset) => {
-        const seconds = minutesToSeconds(preset.minutes);
-        const isSelected = matchesPreset(preset);
-        
-        return (
-          <button
-            key={preset.label}
-            onClick={() => onSelectPreset(seconds, preset.kind)}
-            className={`px-4 py-3 rounded-lg text-white font-semibold transition-all duration-200 shadow-lg backdrop-blur-sm ${
-              isSelected
-                ? `${preset.color} ring-4 ring-offset-2 ring-offset-white/50 dark:ring-offset-black/50 ring-white/50 scale-105 opacity-100`
-                : `${preset.color} opacity-90 hover:opacity-100`
-            }`}
-            style={
-              isSelected
-                ? { textShadow: '0 2px 8px rgba(0, 0, 0, 0.5)' }
-                : { textShadow: '0 2px 8px rgba(0, 0, 0, 0.5)' }
-            }
-            aria-label={`Set timer to ${preset.minutes} minutes`}
-          >
-            <div className="text-sm font-medium">{preset.label}</div>
-            <div className="text-lg font-bold">{preset.minutes} min</div>
-          </button>
-        );
-      })}
-      
-      {/* Custom Timer Button (grayed out & locked when logged out) */}
+    <div className="flex justify-center">
       <div
-        className={`px-4 py-3 rounded-lg font-semibold transition-all duration-200 shadow-lg backdrop-blur-sm ${
-          customTimeLocked
-            ? 'bg-gray-600/55 hover:bg-gray-600/70 text-white/65 border border-white/15 grayscale opacity-75'
-            : isCustomSelected
-              ? 'bg-teal-500 text-white ring-4 ring-offset-2 ring-offset-white/50 dark:ring-offset-black/50 ring-white/50 scale-105 opacity-100'
-              : 'bg-teal-500 hover:bg-teal-600 text-white opacity-90 hover:opacity-100'
-        }`}
-        style={{ textShadow: '0 2px 8px rgba(0, 0, 0, 0.5)' }}
+        className="inline-flex flex-wrap items-center justify-center gap-1 p-1.5 rounded-2xl sm:rounded-full bg-black/35 backdrop-blur-md border border-white/15 shadow-xl"
+        role="group"
+        aria-label="Timer presets"
       >
+        {presets.map((preset) => {
+          const seconds = minutesToSeconds(preset.minutes);
+          const isSelected = matchesPreset(preset);
+
+          return (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() => onSelectPreset(seconds, preset.kind)}
+              className={`px-3.5 py-2 rounded-full text-xs sm:text-sm font-medium transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-amber-400/70 ${
+                isSelected
+                  ? 'bg-white text-gray-900 shadow-md'
+                  : 'text-white/80 hover:text-white hover:bg-white/10'
+              }`}
+              aria-pressed={isSelected}
+              aria-label={`Set timer to ${preset.label} (${preset.minutes} minutes)`}
+            >
+              <span>{preset.label}</span>
+              <span
+                className={`ml-1.5 text-[11px] tabular-nums ${
+                  isSelected ? 'text-gray-500' : 'text-white/55'
+                }`}
+              >
+                {preset.minutes}m
+              </span>
+            </button>
+          );
+        })}
+
+        {/* Custom Timer segment (subtly grayed out & locked when logged out) */}
         {!customTimeLocked && isEditingCustom ? (
-          <form onSubmit={handleCustomSubmit} className="h-full flex flex-col justify-center items-center">
-            <div className="text-sm font-medium mb-1">Custom</div>
+          <form
+            onSubmit={handleCustomSubmit}
+            className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white text-gray-900 shadow-md"
+          >
             <input
               ref={inputRef}
               type="number"
@@ -156,31 +156,47 @@ export const TimerPresets: React.FC<TimerPresetsProps> = ({
               onChange={handleCustomChange}
               onBlur={handleCustomBlur}
               onKeyDown={handleCustomKeyDown}
-              className="w-full bg-white/20 backdrop-blur-sm border border-white/30 rounded px-2 py-1 text-lg font-bold text-white placeholder-white/70 text-center focus:outline-none focus:ring-2 focus:ring-white focus:border-white"
+              className="w-11 bg-transparent text-xs sm:text-sm font-semibold text-gray-900 text-center focus:outline-none tabular-nums"
               placeholder="min"
               style={{ WebkitAppearance: 'none', MozAppearance: 'textfield' }}
               aria-label="Custom timer minutes"
             />
+            <span className="text-[11px] font-medium text-gray-500">min</span>
           </form>
         ) : (
           <button
             type="button"
             onClick={handleCustomClick}
-            className="w-full h-full flex flex-col justify-center items-center"
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs sm:text-sm font-medium transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-amber-400/70 ${
+              customTimeLocked
+                ? 'text-white/40 hover:text-white/65 hover:bg-white/5 cursor-pointer'
+                : isCustomSelected
+                  ? 'bg-white text-gray-900 shadow-md'
+                  : 'text-white/80 hover:text-white hover:bg-white/10'
+            }`}
+            aria-pressed={isCustomSelected}
             aria-label={
               customTimeLocked
                 ? 'Custom timer (sign in to unlock)'
-                : `Set timer to ${customMinutes} minutes`
+                : `Set custom timer (${customMinutes} minutes)`
             }
-            title={customTimeLocked ? 'Sign in to set custom timer durations' : undefined}
+            title={
+              customTimeLocked
+                ? 'Sign in to set custom timer durations'
+                : 'Click to edit custom focus duration'
+            }
           >
-            <div className="text-sm font-medium flex items-center gap-1">
-              {customTimeLocked && <Lock className="w-3.5 h-3.5 text-white/70" />}
-              <span>Custom</span>
-            </div>
-            <div className="text-lg font-bold">
-              {customTimeLocked ? 'Sign in' : `${customMinutes} min`}
-            </div>
+            {customTimeLocked && <Lock className="w-3 h-3 opacity-80" />}
+            <span>Custom</span>
+            {!customTimeLocked && (
+              <span
+                className={`text-[11px] tabular-nums ${
+                  isCustomSelected ? 'text-gray-500' : 'text-white/55'
+                }`}
+              >
+                {customMinutes}m
+              </span>
+            )}
           </button>
         )}
       </div>
