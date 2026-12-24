@@ -9,6 +9,7 @@
   "scripts": {
     "start": "react-scripts start",
     "build": "react-scripts build",
+    "build:cloudrun": "PUBLIC_URL=/ react-scripts build",
     "test": "react-scripts test --watchAll=false && npm run test:admin",
     "test:admin": "node --test server/admin/*.test.js",
     "start:server": "node server.js",

@@ -312,7 +312,14 @@ const serveFile = (res, filePath, cacheControl) => {
 
 const server = http.createServer((req, res) => {
   const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-  let pathname = decodeURIComponent(reqUrl.pathname);
+  let pathname;
+  try {
+    pathname = decodeURIComponent(reqUrl.pathname);
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request');
+    return;
+  }
 
   if (pathname === '/admin' || pathname.startsWith('/admin/') || pathname.startsWith('/api/admin')) {
     Promise.resolve(handleAdminRequest(req, res, pathname, reqUrl.searchParams)).catch(() => {
@@ -360,8 +367,8 @@ const server = http.createServer((req, res) => {
       pathname.startsWith('/images/') ||
       pathname.startsWith('/music/') ||
       pathname === '/og-preview.jpg';
-    const isServiceWorker = pathname === '/sw.js';
-    const cacheHeader = isServiceWorker
+    const isNoCacheEntry = pathname === '/sw.js' || pathname === '/index.html';
+    const cacheHeader = isNoCacheEntry
       ? 'no-cache'
       : isImmutableStatic
         ? 'public, max-age=31536000, immutable'
@@ -369,6 +376,18 @@ const server = http.createServer((req, res) => {
           ? 'public, max-age=604800'
           : 'public, max-age=3600';
     serveFile(res, candidate, cacheHeader);
+    return;
+  }
+
+  // Return 404 for missing asset/file requests instead of serving index.html (avoids SW cache poisoning)
+  const isMissingAsset =
+    pathname.startsWith('/static/') ||
+    pathname.startsWith('/images/') ||
+    pathname.startsWith('/music/') ||
+    path.extname(pathname) !== '';
+  if (isMissingAsset) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Not Found');
     return;
   }
 
