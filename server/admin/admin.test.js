@@ -182,6 +182,52 @@ describe('admin service lookup and audit', () => {
     assert.equal(db.audits[1].before.totalStamps, 12);
     assert.equal(db.audits[1].after.totalStamps, 7);
   });
+
+  it('falls back to Firestore users collection when Firebase Auth returns insufficient-permission', async () => {
+    const db = createFakeDb({
+      'users/user-1': {
+        uid: 'user-1',
+        email: 'pat@example.com',
+        displayName: 'Pat',
+        createdAt: 1000,
+        updatedAt: 5000,
+        stats: { totalSessions: 4 },
+        loyalty: { totalStamps: 9 },
+      },
+      'users/user-2': {
+        uid: 'user-2',
+        email: 'sam@example.com',
+        displayName: 'Sam',
+        createdAt: 2000,
+        updatedAt: 9000,
+        stats: { totalSessions: 1 },
+        loyalty: { totalStamps: 2 },
+      },
+    });
+    const permErr = Object.assign(new Error('insufficient permission'), { code: 'auth/insufficient-permission' });
+    const auth = {
+      listUsers: async () => { throw permErr; },
+      getUserByEmail: async () => { throw permErr; },
+      getUser: async () => { throw permErr; },
+    };
+    const service = createAdminService({ auth, db, now: () => 1234 });
+    const admin = { uid: 'admin-1', email: 'admin@example.com' };
+
+    const page1 = await service.listUsers({ limit: 1 }, admin);
+    assert.equal(page1.source, 'firestore');
+    assert.equal(page1.users.length, 1);
+    assert.equal(page1.users[0].uid, 'user-2');
+    assert.equal(page1.nextPageToken, 'fs:1');
+
+    const page2 = await service.listUsers({ limit: 1, pageToken: page1.nextPageToken }, admin);
+    assert.equal(page2.users.length, 1);
+    assert.equal(page2.users[0].uid, 'user-1');
+    assert.equal(page2.nextPageToken, null);
+
+    const byEmail = await service.lookupUser('PAT@example.com', admin);
+    assert.equal(byEmail.auth.uid, 'user-1');
+    assert.equal(byEmail.profile.displayName, 'Pat');
+  });
 });
 
 describe('admin HTTP access control', () => {
