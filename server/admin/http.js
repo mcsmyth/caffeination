@@ -130,6 +130,7 @@ const matchAdminApi = (pathname) => {
   if (pathname === '/api/admin/status') return { name: 'status' };
   if (pathname === '/api/admin/public-config') return { name: 'public-config' };
   if (pathname === '/api/admin/me') return { name: 'me' };
+  if (pathname === '/api/admin/metrics') return { name: 'metrics' };
   if (pathname === '/api/admin/users') return { name: 'lookup' };
 
   let match = pathname.match(/^\/api\/admin\/users\/([^/]+)$/);
@@ -244,6 +245,17 @@ const handleAdminRequest = async (req, res, pathname, searchParams, deps = {}) =
         return true;
       }
       json(res, 200, { uid: admin.uid, email: admin.email });
+      return true;
+    }
+
+    if (apiMatch.name === 'metrics') {
+      if (req.method !== 'GET') {
+        json(res, 405, { error: 'method_not_allowed' });
+        return true;
+      }
+      const rawDays = (searchParams && searchParams.get('days')) || '14';
+      const metrics = await service.getActivityMetrics({ days: rawDays }, admin);
+      json(res, 200, metrics);
       return true;
     }
 

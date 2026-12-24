@@ -4,6 +4,46 @@
     user: null,
     users: [],
     nextPageToken: null,
+    metrics: null,
+    metricsDays: '14',
+    trendMetric: 'activeUsers',
+  };
+
+  const FEATURE_LABELS = {
+    timer_start: 'Timer Started',
+    timer_complete: 'Session Completed',
+    timer_reset: 'Timer Reset',
+    preset_change: 'Preset Switched',
+    custom_time_set: 'Custom Timer Set',
+    drink_pick: 'Brew Drink Changed',
+    loyalty_view: 'Loyalty Card Opened',
+    task_add: 'Task Added',
+    task_complete: 'Task Completed',
+    quick_capture: 'Quick Distraction Parked (Q)',
+    command_palette: 'Spotlight Search (⌘K)',
+    pip_open: 'Floating Mini-Timer (PiP)',
+    standup_copy: 'Daily Standup Copied',
+    ambience_use: 'Café Ambience Adjusted',
+    music_toggle: 'Lofi Music Toggled',
+    scene_change: 'Café Scene Changed',
+    sign_in_prompt: 'Sign-In Modal Opened',
+    sign_in_complete: 'Sign-In Completed',
+    analytics_view: 'Analytics Viewed',
+    feedback_submit: 'Feedback Submitted',
+    waitlist_signup: 'iOS Waitlist Joined',
+  };
+
+  const PAGE_LABELS = {
+    timer_idle: 'Timer (Idle)',
+    timer_focus: 'Focus Mode',
+    analytics: 'Analytics',
+    settings: 'Settings',
+    tasks: 'Tasks Drawer',
+    brew_menu: 'Brew Menu',
+    loyalty_card: 'Loyalty Card',
+    command_palette: 'Spotlight (⌘K)',
+    profile: 'User Profile',
+    sign_in: 'Sign In Modal',
   };
 
   const els = {
@@ -14,6 +54,15 @@
     workspace: document.getElementById('workspace'),
     sessionBar: document.getElementById('session-bar'),
     adminIdentity: document.getElementById('admin-identity'),
+    metricsMeta: document.getElementById('metrics-meta'),
+    metricsError: document.getElementById('metrics-error'),
+    metricsKpis: document.getElementById('metrics-kpis'),
+    metricsWindow: document.getElementById('metrics-window'),
+    refreshMetrics: document.getElementById('refresh-metrics'),
+    trendMetric: document.getElementById('trend-metric'),
+    trendChart: document.getElementById('trend-chart'),
+    featuresBreakdown: document.getElementById('features-breakdown'),
+    pagesBreakdown: document.getElementById('pages-breakdown'),
     usersMeta: document.getElementById('users-meta'),
     usersError: document.getElementById('users-error'),
     usersTbody: document.getElementById('users-tbody'),
@@ -47,6 +96,16 @@
     const d = new Date(value);
     if (Number.isNaN(d.getTime())) return String(value);
     return d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  };
+
+  const formatDuration = (seconds) => {
+    const secs = Math.max(0, Math.round(Number(seconds) || 0));
+    if (secs < 60) return secs + 's';
+    const mins = Math.round(secs / 60);
+    if (mins < 60) return mins + 'm';
+    const hrs = Math.floor(mins / 60);
+    const rem = mins % 60;
+    return rem ? hrs + 'h ' + rem + 'm' : hrs + 'h';
   };
 
   const formatProvider = (id) => {
@@ -326,6 +385,191 @@
     }
   };
 
+  const renderTrendChart = () => {
+    els.trendChart.textContent = '';
+    const trend = (state.metrics && state.metrics.dailyTrend) || [];
+    if (!trend.length) {
+      const p = document.createElement('p');
+      p.className = 'muted';
+      p.textContent = 'No daily activity recorded yet.';
+      els.trendChart.appendChild(p);
+      return;
+    }
+
+    const metricKey = state.trendMetric;
+    const values = trend.map((d) =>
+      metricKey === 'focusMinutes' ? Math.round((d.focusSeconds || 0) / 60) : Number(d[metricKey] || 0)
+    );
+    const maxVal = Math.max(1, ...values);
+    const showEvery = trend.length > 20 ? 5 : trend.length > 10 ? 2 : 1;
+
+    trend.forEach((d, idx) => {
+      const val = values[idx];
+      const col = document.createElement('div');
+      col.className = 'trend-col';
+      col.title =
+        d.dateKey +
+        '\nActive users: ' +
+        d.activeUsers +
+        '\nVisits: ' +
+        d.visits +
+        '\nFocus: ' +
+        formatDuration(d.focusSeconds) +
+        ' (' +
+        d.sessions +
+        ' sessions)' +
+        '\nTasks completed: ' +
+        d.tasksCompleted;
+
+      const bar = document.createElement('div');
+      bar.className = 'trend-bar' + (val === 0 ? ' zero' : '');
+      bar.style.height = val === 0 ? '3px' : Math.max(6, Math.round((val / maxVal) * 86)) + 'px';
+
+      const label = document.createElement('span');
+      label.className = 'trend-label';
+      const isEdge = idx === 0 || idx === trend.length - 1;
+      label.textContent = isEdge || idx % showEvery === 0 ? d.dateKey.slice(5) : '';
+
+      col.appendChild(bar);
+      col.appendChild(label);
+      els.trendChart.appendChild(col);
+    });
+  };
+
+  const renderBarsList = (container, rows, emptyText) => {
+    container.textContent = '';
+    if (!rows || !rows.length) {
+      const p = document.createElement('p');
+      p.className = 'muted';
+      p.textContent = emptyText;
+      container.appendChild(p);
+      return;
+    }
+    const maxVal = Math.max(1, ...rows.map((r) => r.value));
+    rows.forEach((r) => {
+      const row = document.createElement('div');
+      row.className = 'bar-row';
+
+      const meta = document.createElement('div');
+      meta.className = 'bar-meta';
+      const name = document.createElement('span');
+      name.textContent = r.label;
+      const val = document.createElement('span');
+      val.className = 'bar-val';
+      val.textContent = r.display;
+      meta.appendChild(name);
+      meta.appendChild(val);
+
+      const track = document.createElement('div');
+      track.className = 'bar-track';
+      const fill = document.createElement('div');
+      fill.className = 'bar-fill';
+      fill.style.width = Math.max(3, Math.round((r.value / maxVal) * 100)) + '%';
+      track.appendChild(fill);
+
+      row.appendChild(meta);
+      row.appendChild(track);
+      container.appendChild(row);
+    });
+  };
+
+  const renderMetrics = () => {
+    const data = state.metrics;
+    if (!data || !data.summary) return;
+    const s = data.summary;
+    const windowLabel = data.windowDays === 'all' ? 'All time' : 'Last ' + data.windowDays + ' days';
+    els.metricsMeta.textContent = windowLabel + ' · Updated ' + formatDate(data.generatedAt);
+
+    const kpis = [
+      {
+        label: 'Signed-up users',
+        value: String(s.totalUsers),
+        sub: '+' + s.newUsersInWindow + ' in window',
+      },
+      {
+        label: 'Active users',
+        value: s.dau + ' / ' + s.wau + ' / ' + s.mau,
+        sub: 'DAU / WAU / MAU',
+      },
+      {
+        label: 'Visits',
+        value: String(s.totalVisits),
+        sub: s.activeUsersInWindow + ' active in window',
+      },
+      {
+        label: 'Active app time',
+        value: formatDuration(s.totalActiveSeconds),
+        sub: s.totalVisits > 0 ? formatDuration(s.totalActiveSeconds / s.totalVisits) + ' avg/visit' : 'No visits yet',
+      },
+      {
+        label: 'Focus logged',
+        value: formatDuration(s.totalFocusSeconds),
+        sub: s.totalSessions + ' sessions',
+      },
+      {
+        label: 'Tasks & stamps',
+        value: String(s.totalTasksCompleted),
+        sub: s.totalStamps + ' loyalty stamps total',
+      },
+    ];
+
+    els.metricsKpis.textContent = '';
+    kpis.forEach((k) => {
+      const card = document.createElement('div');
+      card.className = 'kpi';
+      const lbl = document.createElement('div');
+      lbl.className = 'kpi-label';
+      lbl.textContent = k.label;
+      const val = document.createElement('div');
+      val.className = 'kpi-value';
+      val.textContent = k.value;
+      const sub = document.createElement('div');
+      sub.className = 'kpi-sub';
+      sub.textContent = k.sub;
+      card.appendChild(lbl);
+      card.appendChild(val);
+      card.appendChild(sub);
+      els.metricsKpis.appendChild(card);
+    });
+
+    renderTrendChart();
+
+    renderBarsList(
+      els.featuresBreakdown,
+      (data.featureBreakdown || []).map((f) => ({
+        label: FEATURE_LABELS[f.feature] || f.feature,
+        value: f.count,
+        display: f.count + ' (' + f.pct + '%)',
+      })),
+      'No feature events recorded in this window.'
+    );
+
+    renderBarsList(
+      els.pagesBreakdown,
+      (data.pageBreakdown || []).map((p) => ({
+        label: PAGE_LABELS[p.page] || p.page,
+        value: p.seconds,
+        display: formatDuration(p.seconds) + ' (' + p.pct + '%)',
+      })),
+      'No view time recorded in this window.'
+    );
+  };
+
+  const loadMetrics = async () => {
+    setError(els.metricsError, '');
+    els.refreshMetrics.disabled = true;
+    els.metricsMeta.textContent = 'Loading activity metrics…';
+    try {
+      state.metrics = await api('/api/admin/metrics?days=' + encodeURIComponent(state.metricsDays));
+      renderMetrics();
+    } catch (err) {
+      setError(els.metricsError, err.message || 'Could not load activity metrics.');
+      els.metricsMeta.textContent = 'Could not load metrics';
+    } finally {
+      els.refreshMetrics.disabled = false;
+    }
+  };
+
   const renderUser = (record) => {
     state.user = record;
     show(els.userPanel, true);
@@ -351,7 +595,7 @@
     show(els.signinPanel, false);
     show(els.workspace, true);
     show(els.sessionBar, true);
-    await loadUsers();
+    await Promise.all([loadMetrics(), loadUsers()]);
   };
 
   const boot = async () => {
@@ -403,6 +647,26 @@
 
   document.getElementById('sign-out').addEventListener('click', async () => {
     await firebase.auth().signOut();
+  });
+
+  els.refreshMetrics.addEventListener('click', () => {
+    loadMetrics();
+  });
+
+  els.metricsWindow.addEventListener('click', (event) => {
+    const btn = event.target.closest('button[data-days]');
+    if (!btn) return;
+    state.metricsDays = btn.dataset.days;
+    els.metricsWindow.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
+    loadMetrics();
+  });
+
+  els.trendMetric.addEventListener('click', (event) => {
+    const btn = event.target.closest('button[data-metric]');
+    if (!btn) return;
+    state.trendMetric = btn.dataset.metric;
+    els.trendMetric.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
+    renderTrendChart();
   });
 
   els.refreshUsers.addEventListener('click', () => {
