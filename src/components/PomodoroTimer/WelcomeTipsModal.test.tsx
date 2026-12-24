@@ -28,8 +28,11 @@ describe('WelcomeTipsModal first-visit detection', () => {
     expect(shouldShowWelcomeTips()).toBe(true);
   });
 
-  it('returns true when only internal boot keys exist (IndexedDB migration flag / Firebase SDK)', () => {
+  it('returns true when only internal boot and passive telemetry keys exist', () => {
     localStorage.setItem('pomodoro_indexeddb_migrated_v1', '1');
+    localStorage.setItem('pomodoro_first_visit_date_v1', '2026-12-24');
+    localStorage.setItem('pomodoro_anon_visitor_id', 'v_test');
+    localStorage.setItem('pomodoro_soft_launch_metrics_v1', '{}');
     localStorage.setItem('firebase:host:sage-scion-bm2sj.firebaseapp.com', '1');
     expect(shouldShowWelcomeTips()).toBe(true);
   });
