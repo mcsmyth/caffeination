@@ -4,12 +4,18 @@ import {
   GoogleAuthProvider,
   linkWithPopup,
   onAuthStateChanged,
+  reauthenticateWithPopup,
   signInWithPopup,
   signOut,
   User,
 } from 'firebase/auth';
 import { clearLocalUserData } from '../db/store';
 import { auth, isFirebaseConfigured } from '../firebase/config';
+import {
+  getStoredGitHubToken,
+  GITHUB_TOKEN_CHANGED_EVENT,
+  setStoredGitHubToken,
+} from '../utils/githubTasksUtils';
 import {
   deleteAllCloudData,
   pushLocalPreferencesToCloud,
@@ -36,6 +42,14 @@ const createAuthProvider = (providerId: AuthProviderId) => {
   }
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
+  return provider;
+};
+
+const createGitHubTasksProvider = () => {
+  const provider = new GithubAuthProvider();
+  provider.addScope('read:user');
+  provider.addScope('user:email');
+  provider.addScope('repo');
   return provider;
 };
 
@@ -79,11 +93,14 @@ export interface AuthContextValue {
   authFallbackUrl: string | null;
   isEmbeddedPreview: boolean;
   linkedProviderIds: string[];
+  githubAccessToken: string | null;
   clearAuthError: () => void;
   signInWithProvider: (providerId: AuthProviderId) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
   signInWithGitHub: () => Promise<void>;
   linkProvider: (providerId: AuthProviderId) => Promise<void>;
+  connectGitHubForTasks: () => Promise<string | null>;
+  disconnectGitHubTasks: () => void;
   signOutUser: (clearLocalData?: boolean) => Promise<void>;
   updateProfile: (updates: {
     displayName?: string;
@@ -105,6 +122,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [linkedProviderIds, setLinkedProviderIds] = useState<string[]>([]);
+  const [githubAccessToken, setGithubAccessToken] = useState<string | null>(() =>
+    getStoredGitHubToken()
+  );
   const [authFallbackUrl, setAuthFallbackUrl] = useState<string | null>(() =>
     isInEmbeddedIframe() ? getStandaloneSignInUrl() : null
   );
@@ -203,6 +223,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setAuthError(null);
   }, []);
 
+  // Keep githubAccessToken synced if updated elsewhere in the window
+  useEffect(() => {
+    const handleTokenChange = () => {
+      setGithubAccessToken(getStoredGitHubToken());
+    };
+    window.addEventListener(GITHUB_TOKEN_CHANGED_EVENT, handleTokenChange);
+    return () => {
+      window.removeEventListener(GITHUB_TOKEN_CHANGED_EVENT, handleTokenChange);
+    };
+  }, []);
+
   const signInWithProvider = useCallback(async (providerId: AuthProviderId) => {
     if (!isFirebaseConfigured || !auth) {
       setAuthError('Cloud sync is not configured in this build.');
@@ -222,7 +253,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const provider = createAuthProvider(providerId);
 
     try {
-      await signInWithPopup(auth, provider);
+      const result = await signInWithPopup(auth, provider);
+      if (providerId === 'github') {
+        const credential = GithubAuthProvider.credentialFromResult(result);
+        if (credential?.accessToken) {
+          setStoredGitHubToken(credential.accessToken);
+          setGithubAccessToken(credential.accessToken);
+        }
+      }
       setAuthFallbackUrl(isInEmbeddedIframe() ? standaloneUrl.toString() : null);
     } catch (err: unknown) {
       const code =
@@ -280,6 +318,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setLinkedProviderIds(
         result.user.providerData?.map((p) => p.providerId).filter(Boolean) ?? []
       );
+      if (providerId === 'github') {
+        const credential = GithubAuthProvider.credentialFromResult(result);
+        if (credential?.accessToken) {
+          setStoredGitHubToken(credential.accessToken);
+          setGithubAccessToken(credential.accessToken);
+        }
+      }
     } catch (err: unknown) {
       const code =
         typeof err === 'object' && err !== null && 'code' in err
@@ -305,12 +350,86 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
+  const connectGitHubForTasks = useCallback(async (): Promise<string | null> => {
+    if (!isFirebaseConfigured || !auth) {
+      throw new Error('GitHub integration is not configured in this build.');
+    }
+
+    const standaloneUrl = new URL(window.location.href);
+    if (standaloneUrl.hostname === '127.0.0.1') {
+      standaloneUrl.hostname = 'localhost';
+      window.location.replace(standaloneUrl.toString());
+      return null;
+    }
+
+    const provider = createGitHubTasksProvider();
+    const currentUser = auth.currentUser;
+    const hasGitHubLinked = Boolean(
+      currentUser?.providerData?.some((p) => p.providerId === 'github.com')
+    );
+
+    try {
+      const result = !currentUser
+        ? await signInWithPopup(auth, provider)
+        : hasGitHubLinked
+          ? await reauthenticateWithPopup(currentUser, provider)
+          : await linkWithPopup(currentUser, provider);
+
+      setLinkedProviderIds(
+        result.user.providerData?.map((p) => p.providerId).filter(Boolean) ?? []
+      );
+      const credential = GithubAuthProvider.credentialFromResult(result);
+      const token = credential?.accessToken ?? null;
+      if (!token) {
+        throw new Error('GitHub did not return an access token. Please try connecting again.');
+      }
+      setStoredGitHubToken(token);
+      setGithubAccessToken(token);
+      return token;
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/popup-blocked') {
+        throw new Error('Popup was blocked by your browser. Allow popups and try again.');
+      }
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        throw new Error('GitHub authorization popup was closed before completing.');
+      }
+      if (code === 'auth/credential-already-in-use') {
+        throw new Error(
+          'That GitHub account is already linked to another Caffeination profile. Sign in with GitHub directly to use it.'
+        );
+      }
+      if (code === 'auth/operation-not-allowed') {
+        throw new Error('GitHub Sign-In is not enabled in Firebase Authentication yet.');
+      }
+      if (code === 'auth/unauthorized-domain') {
+        throw new Error(
+          'This domain is not authorized for GitHub OAuth yet. Open in a standalone tab or retry shortly.'
+        );
+      }
+      if (err instanceof Error) {
+        throw err;
+      }
+      throw new Error('Could not connect to GitHub. Please try again.');
+    }
+  }, []);
+
+  const disconnectGitHubTasks = useCallback(() => {
+    setStoredGitHubToken(null);
+    setGithubAccessToken(null);
+  }, []);
+
   const signOutUser = useCallback(
     async (clearLocalData = false) => {
       stopRealtime();
       if (auth) {
         await signOut(auth);
       }
+      setStoredGitHubToken(null);
+      setGithubAccessToken(null);
       setUser(null);
       setProfile(null);
       setLinkedProviderIds([]);
@@ -386,6 +505,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (auth) {
         await signOut(auth);
       }
+      setStoredGitHubToken(null);
+      setGithubAccessToken(null);
       setUser(null);
       setProfile(null);
       setLinkedProviderIds([]);
@@ -411,11 +532,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         authFallbackUrl,
         isEmbeddedPreview,
         linkedProviderIds,
+        githubAccessToken,
         clearAuthError,
         signInWithProvider,
         signInWithGoogle,
         signInWithGitHub,
         linkProvider,
+        connectGitHubForTasks,
+        disconnectGitHubTasks,
         signOutUser,
         updateProfile,
         syncNow,
