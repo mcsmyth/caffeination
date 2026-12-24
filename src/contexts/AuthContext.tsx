@@ -90,8 +90,8 @@ export interface AuthContextValue {
     tagline?: string;
     timezone?: string;
   }) => Promise<void>;
-  syncNow: () => Promise<void>;
-  pushLocalPreferences: () => Promise<void>;
+  syncNow: () => Promise<boolean>;
+  pushLocalPreferences: () => Promise<boolean>;
   deleteCloudAccountData: () => Promise<void>;
 }
 
@@ -288,6 +288,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (code === 'auth/credential-already-in-use') {
         setAuthError(`That ${label} account is already linked to a different Caffeination profile.`);
       } else if (code === 'auth/provider-already-linked') {
+        setLinkedProviderIds(
+          auth.currentUser?.providerData?.map((p) => p.providerId).filter(Boolean) ?? []
+        );
         setAuthError(`${label} is already linked to your account.`);
       } else if (code === 'auth/popup-blocked') {
         setAuthError('Popup was blocked by your browser. Allow popups and try again.');
@@ -340,8 +343,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [user, profile]
   );
 
-  const syncNow = useCallback(async () => {
-    if (!user) return;
+  const syncNow = useCallback(async (): Promise<boolean> => {
+    if (!user) return false;
     setSyncState('syncing');
     setAuthError(null);
     try {
@@ -349,14 +352,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setProfile(reconciled);
       setSyncState('synced');
       setLastSyncedAt(Date.now());
+      return true;
     } catch (err) {
       setSyncState('error');
       setAuthError(err instanceof Error ? err.message : 'Failed to sync now.');
+      return false;
     }
   }, [user]);
 
-  const pushLocalPreferences = useCallback(async () => {
-    if (!user || !profile) return;
+  const pushLocalPreferences = useCallback(async (): Promise<boolean> => {
+    if (!user || !profile) return false;
     setSyncState('syncing');
     setAuthError(null);
     try {
@@ -364,9 +369,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setProfile(next);
       setSyncState('synced');
       setLastSyncedAt(Date.now());
+      return true;
     } catch (err) {
       setSyncState('error');
       setAuthError(err instanceof Error ? err.message : 'Failed to push settings.');
+      return false;
     }
   }, [user, profile]);
 
