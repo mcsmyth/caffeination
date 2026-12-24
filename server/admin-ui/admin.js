@@ -2,6 +2,8 @@
   const state = {
     token: null,
     user: null,
+    users: [],
+    nextPageToken: null,
   };
 
   const els = {
@@ -12,6 +14,11 @@
     workspace: document.getElementById('workspace'),
     sessionBar: document.getElementById('session-bar'),
     adminIdentity: document.getElementById('admin-identity'),
+    usersMeta: document.getElementById('users-meta'),
+    usersError: document.getElementById('users-error'),
+    usersTbody: document.getElementById('users-tbody'),
+    refreshUsers: document.getElementById('refresh-users'),
+    loadMoreUsers: document.getElementById('load-more-users'),
     lookupForm: document.getElementById('lookup-form'),
     lookupQuery: document.getElementById('lookup-query'),
     lookupError: document.getElementById('lookup-error'),
@@ -35,6 +42,19 @@
     els.statusNote.textContent = message || '';
   };
 
+  const formatDate = (value) => {
+    if (!value) return '—';
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return String(value);
+    return d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  };
+
+  const formatProvider = (id) => {
+    if (id === 'google.com') return 'Google';
+    if (id === 'github.com') return 'GitHub';
+    return id;
+  };
+
   const api = async (path, options) => {
     const headers = Object.assign({ 'Content-Type': 'application/json' }, (options && options.headers) || {});
     if (state.token) headers.Authorization = 'Bearer ' + state.token;
@@ -52,17 +72,27 @@
   const fillAccount = (record) => {
     const auth = record.auth || {};
     const profile = record.profile || {};
+    const providers = Array.isArray(auth.providers) && auth.providers.length
+      ? auth.providers.map(formatProvider).join(', ')
+      : '—';
     const rows = [
       ['UID', auth.uid || ''],
       ['Email', auth.email || profile.email || ''],
-      ['Auth created', auth.createdAt || ''],
-      ['Last sign-in', auth.lastSignInAt || ''],
+      ['Providers', providers],
+      ['Auth created', formatDate(auth.createdAt)],
+      ['Last sign-in', formatDate(auth.lastSignInAt)],
       ['Disabled', auth.disabled ? 'yes' : 'no'],
-      ['Profile updated', profile.updatedAt ? new Date(profile.updatedAt).toISOString() : 'No cloud profile'],
+      ['Profile updated', profile.updatedAt ? formatDate(profile.updatedAt) : 'No cloud profile'],
     ];
-    els.accountDetails.innerHTML = rows
-      .map(([label, value]) => '<dt>' + label + '</dt><dd>' + String(value) + '</dd>')
-      .join('');
+    els.accountDetails.textContent = '';
+    rows.forEach(([label, value]) => {
+      const dt = document.createElement('dt');
+      dt.textContent = label;
+      const dd = document.createElement('dd');
+      dd.textContent = String(value);
+      els.accountDetails.appendChild(dt);
+      els.accountDetails.appendChild(dd);
+    });
   };
 
   const fillProfile = (profile) => {
@@ -185,6 +215,113 @@
     }
   };
 
+  const renderUsersList = () => {
+    els.usersTbody.textContent = '';
+    const selectedUid = state.user && state.user.auth ? state.user.auth.uid : null;
+    if (!state.users.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 6;
+      td.className = 'muted';
+      td.textContent = 'No signed-up users found.';
+      tr.appendChild(td);
+      els.usersTbody.appendChild(tr);
+      els.usersMeta.textContent = '0 signed-up users';
+      show(els.loadMoreUsers, false);
+      return;
+    }
+
+    els.usersMeta.textContent =
+      'Showing ' + state.users.length + (state.nextPageToken ? '+ signed-up users' : ' signed-up users');
+    show(els.loadMoreUsers, Boolean(state.nextPageToken));
+
+    state.users.forEach((u) => {
+      const tr = document.createElement('tr');
+      if (selectedUid && u.uid === selectedUid) tr.className = 'selected';
+
+      const tdUser = document.createElement('td');
+      const primary = document.createElement('div');
+      primary.className = 'user-primary';
+      primary.textContent = u.profileDisplayName || u.displayName || u.email || u.uid;
+      const sub = document.createElement('div');
+      sub.className = 'user-sub';
+      sub.textContent = (u.email ? u.email + ' · ' : '') + u.uid;
+      tdUser.appendChild(primary);
+      tdUser.appendChild(sub);
+
+      const tdProviders = document.createElement('td');
+      const providers = Array.isArray(u.providers) && u.providers.length ? u.providers : ['unknown'];
+      providers.forEach((p) => {
+        const span = document.createElement('span');
+        span.className = 'badge';
+        span.textContent = formatProvider(p);
+        tdProviders.appendChild(span);
+      });
+
+      const tdCreated = document.createElement('td');
+      tdCreated.textContent = formatDate(u.createdAt);
+
+      const tdLast = document.createElement('td');
+      tdLast.textContent = formatDate(u.lastSignInAt);
+
+      const tdActivity = document.createElement('td');
+      tdActivity.textContent = u.hasProfile
+        ? u.totalSessions + ' sessions · ' + u.totalStamps + ' stamps'
+        : 'No cloud profile';
+
+      const tdAction = document.createElement('td');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn-secondary';
+      btn.textContent = 'Inspect';
+      btn.addEventListener('click', async () => {
+        try {
+          els.lookupQuery.value = u.email || u.uid;
+          await lookup(u.uid);
+          setStatus('User loaded.');
+          els.userPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } catch (err) {
+          setError(els.lookupError, err.message);
+        }
+      });
+      tdAction.appendChild(btn);
+
+      tr.appendChild(tdUser);
+      tr.appendChild(tdProviders);
+      tr.appendChild(tdCreated);
+      tr.appendChild(tdLast);
+      tr.appendChild(tdActivity);
+      tr.appendChild(tdAction);
+      els.usersTbody.appendChild(tr);
+    });
+  };
+
+  const loadUsers = async ({ append = false } = {}) => {
+    setError(els.usersError, '');
+    els.refreshUsers.disabled = true;
+    els.loadMoreUsers.disabled = true;
+    if (!append) {
+      els.usersMeta.textContent = 'Loading users…';
+    }
+    try {
+      const params = new URLSearchParams({ limit: '25' });
+      if (append && state.nextPageToken) {
+        params.set('pageToken', state.nextPageToken);
+      }
+      const data = await api('/api/admin/users?' + params.toString());
+      const incoming = Array.isArray(data.users) ? data.users : [];
+      state.users = append ? state.users.concat(incoming) : incoming;
+      state.nextPageToken = data.nextPageToken || null;
+      renderUsersList();
+    } catch (err) {
+      setError(els.usersError, err.message || 'Could not load signed-up users.');
+      els.usersMeta.textContent = 'Could not load users';
+    } finally {
+      els.refreshUsers.disabled = false;
+      els.loadMoreUsers.disabled = false;
+    }
+  };
+
   const renderUser = (record) => {
     state.user = record;
     show(els.userPanel, true);
@@ -194,6 +331,7 @@
     fillLoyalty(record.profile);
     renderTodos(record.todos);
     renderSessions(record.sessions);
+    renderUsersList();
   };
 
   const lookup = async (query) => {
@@ -209,6 +347,7 @@
     show(els.signinPanel, false);
     show(els.workspace, true);
     show(els.sessionBar, true);
+    await loadUsers();
   };
 
   const boot = async () => {
@@ -260,6 +399,14 @@
 
   document.getElementById('sign-out').addEventListener('click', async () => {
     await firebase.auth().signOut();
+  });
+
+  els.refreshUsers.addEventListener('click', () => {
+    loadUsers({ append: false });
+  });
+
+  els.loadMoreUsers.addEventListener('click', () => {
+    loadUsers({ append: true });
   });
 
   els.lookupForm.addEventListener('submit', async (event) => {

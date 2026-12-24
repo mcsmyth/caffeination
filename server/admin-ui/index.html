@@ -34,10 +34,39 @@
 
       <section id="workspace" class="hidden">
         <section class="card">
+          <div class="card-head">
+            <div>
+              <h2>Signed-up users</h2>
+              <p id="users-meta" class="muted">Loading users…</p>
+            </div>
+            <button type="button" id="refresh-users" class="btn-secondary">Refresh</button>
+          </div>
+          <p id="users-error" class="error" hidden></p>
+          <div class="table-wrap">
+            <table class="users-table">
+              <thead>
+                <tr>
+                  <th>User</th>
+                  <th>Providers</th>
+                  <th>Signed up</th>
+                  <th>Last sign-in</th>
+                  <th>Activity</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="users-tbody"></tbody>
+            </table>
+          </div>
+          <div class="table-actions">
+            <button type="button" id="load-more-users" class="btn-secondary hidden">Load more</button>
+          </div>
+        </section>
+
+        <section class="card">
           <h2>Look up a signed-in user</h2>
           <form id="lookup-form" class="lookup">
             <label>
-              Google email or Firebase UID
+              Email or Firebase UID
               <input id="lookup-query" name="q" autocomplete="off" required />
             </label>
             <button type="submit">Look up</button>
