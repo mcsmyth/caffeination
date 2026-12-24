@@ -30,6 +30,29 @@ const parseTimestampMs = (value) => {
   return Number.isFinite(ms) ? ms : 0;
 };
 
+const isAuthPermissionError = (err) => {
+  if (!err) return false;
+  const code = String(err.code || '');
+  const msg = String(err.message || '');
+  return (
+    code === 'auth/insufficient-permission' ||
+    code === 'auth/internal-error' ||
+    /insufficient permission/i.test(msg) ||
+    /PERMISSION_DENIED/i.test(msg)
+  );
+};
+
+const serializeFirestoreUserSummary = (uid, profile) => ({
+  uid,
+  email: (profile && profile.email) || null,
+  emailVerified: Boolean(profile && profile.email),
+  displayName: (profile && profile.displayName) || null,
+  providers: [],
+  disabled: false,
+  createdAt: profile && profile.createdAt ? new Date(profile.createdAt).toISOString() : null,
+  lastSignInAt: profile && profile.updatedAt ? new Date(profile.updatedAt).toISOString() : null,
+});
+
 const createAdminService = ({ auth, db, now = () => Date.now() }) => {
   const writeAudit = async ({ admin, targetUid, action, path, before, after }) => {
     const row = {
@@ -53,17 +76,42 @@ const createAdminService = ({ auth, db, now = () => Date.now() }) => {
     return row;
   };
 
+  const lookupFirestoreUser = async (trimmed) => {
+    if (isEmailQuery(trimmed)) {
+      const targetEmail = trimmed.toLowerCase();
+      const snap = await db.collection('users').get();
+      for (const doc of snap.docs) {
+        const data = doc.data();
+        const docEmail = data && typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
+        if (docEmail === targetEmail) {
+          const uid = (data && data.uid) || doc.id;
+          return serializeFirestoreUserSummary(uid, data);
+        }
+      }
+      throw httpError(404, 'user_not_found', 'No signed-in user matched that email or UID.');
+    }
+
+    const snap = await db.collection('users').doc(trimmed).get();
+    if (!snap.exists) {
+      throw httpError(404, 'user_not_found', 'No signed-in user matched that email or UID.');
+    }
+    return serializeFirestoreUserSummary(trimmed, snap.data());
+  };
+
   const lookupAuthUser = async (query) => {
     const trimmed = String(query || '').trim();
     if (!trimmed) throw httpError(400, 'query_required', 'Enter an email or Firebase UID.');
     try {
-      if (isEmailQuery(trimmed)) {
-        return await auth.getUserByEmail(trimmed);
-      }
-      return await auth.getUser(trimmed);
+      const authUser = isEmailQuery(trimmed)
+        ? await auth.getUserByEmail(trimmed)
+        : await auth.getUser(trimmed);
+      return serializeAuthUser(authUser);
     } catch (err) {
       if (err && (err.code === 'auth/user-not-found' || err.code === 'auth/invalid-uid')) {
         throw httpError(404, 'user_not_found', 'No signed-in user matched that email or UID.');
+      }
+      if (isAuthPermissionError(err)) {
+        return lookupFirestoreUser(trimmed);
       }
       throw err;
     }
@@ -84,6 +132,47 @@ const createAdminService = ({ auth, db, now = () => Date.now() }) => {
     };
   };
 
+  const listUsersFromFirestore = async (safeLimit, cleanToken, admin) => {
+    const snap = await db.collection('users').get();
+    const all = snap.docs
+      .map((doc) => {
+        const profile = doc.data() || {};
+        const uid = profile.uid || doc.id;
+        return {
+          ...serializeFirestoreUserSummary(uid, profile),
+          hasProfile: true,
+          profileDisplayName: profile.displayName || null,
+          totalSessions: profile.stats ? Number(profile.stats.totalSessions || 0) : 0,
+          totalStamps: profile.loyalty ? Number(profile.loyalty.totalStamps || 0) : 0,
+          profileUpdatedAt: profile.updatedAt || null,
+        };
+      })
+      .sort((a, b) => {
+        const aRecent = parseTimestampMs(a.lastSignInAt) || parseTimestampMs(a.createdAt);
+        const bRecent = parseTimestampMs(b.lastSignInAt) || parseTimestampMs(b.createdAt);
+        return bRecent - aRecent;
+      });
+
+    const offset = cleanToken && /^fs:(\d+)$/.test(cleanToken) ? Number(cleanToken.slice(3)) : 0;
+    const page = all.slice(offset, offset + safeLimit);
+    const nextPageToken = offset + safeLimit < all.length ? `fs:${offset + safeLimit}` : null;
+
+    await writeAudit({
+      admin,
+      targetUid: null,
+      action: 'list_users',
+      path: 'users',
+      before: null,
+      after: { count: page.length, limit: safeLimit, hasPageToken: Boolean(cleanToken), source: 'firestore' },
+    });
+
+    return {
+      users: page,
+      nextPageToken,
+      source: 'firestore',
+    };
+  };
+
   const listUsers = async ({ limit = 25, pageToken } = {}, admin) => {
     const parsedLimit = Number(limit);
     const safeLimit = Number.isFinite(parsedLimit)
@@ -91,7 +180,20 @@ const createAdminService = ({ auth, db, now = () => Date.now() }) => {
       : 25;
     const cleanToken = typeof pageToken === 'string' && pageToken.trim() ? pageToken.trim() : undefined;
 
-    const result = await auth.listUsers(safeLimit, cleanToken);
+    if (cleanToken && cleanToken.startsWith('fs:')) {
+      return listUsersFromFirestore(safeLimit, cleanToken, admin);
+    }
+
+    let result;
+    try {
+      result = await auth.listUsers(safeLimit, cleanToken);
+    } catch (err) {
+      if (isAuthPermissionError(err)) {
+        return listUsersFromFirestore(safeLimit, cleanToken, admin);
+      }
+      throw err;
+    }
+
     const rawUsers = Array.isArray(result && result.users) ? result.users : [];
 
     const enriched = await Promise.all(
@@ -127,28 +229,29 @@ const createAdminService = ({ auth, db, now = () => Date.now() }) => {
       action: 'list_users',
       path: 'users',
       before: null,
-      after: { count: enriched.length, limit: safeLimit, hasPageToken: Boolean(cleanToken) },
+      after: { count: enriched.length, limit: safeLimit, hasPageToken: Boolean(cleanToken), source: 'auth' },
     });
 
     return {
       users: enriched,
       nextPageToken: (result && result.pageToken) || null,
+      source: 'auth',
     };
   };
 
   const lookupUser = async (query, admin) => {
-    const authUser = await lookupAuthUser(query);
-    const record = await loadUserRecord(authUser.uid);
+    const authSummary = await lookupAuthUser(query);
+    const record = await loadUserRecord(authSummary.uid);
     await writeAudit({
       admin,
-      targetUid: authUser.uid,
+      targetUid: authSummary.uid,
       action: 'lookup_user',
-      path: `users/${authUser.uid}`,
+      path: `users/${authSummary.uid}`,
       before: null,
       after: { query: String(query).trim() },
     });
     return {
-      auth: serializeAuthUser(authUser),
+      auth: authSummary,
       ...record,
     };
   };

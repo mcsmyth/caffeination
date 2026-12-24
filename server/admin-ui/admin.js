@@ -250,13 +250,17 @@
       tdUser.appendChild(sub);
 
       const tdProviders = document.createElement('td');
-      const providers = Array.isArray(u.providers) && u.providers.length ? u.providers : ['unknown'];
-      providers.forEach((p) => {
-        const span = document.createElement('span');
-        span.className = 'badge';
-        span.textContent = formatProvider(p);
-        tdProviders.appendChild(span);
-      });
+      const providers = Array.isArray(u.providers) && u.providers.length ? u.providers : [];
+      if (!providers.length) {
+        tdProviders.textContent = '—';
+      } else {
+        providers.forEach((p) => {
+          const span = document.createElement('span');
+          span.className = 'badge';
+          span.textContent = formatProvider(p);
+          tdProviders.appendChild(span);
+        });
+      }
 
       const tdCreated = document.createElement('td');
       tdCreated.textContent = formatDate(u.createdAt);
