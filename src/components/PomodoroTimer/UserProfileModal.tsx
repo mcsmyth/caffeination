@@ -71,6 +71,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ isOpen, onCl
     syncState,
     lastSyncedAt,
     authError,
+    clearAuthError,
     linkedProviderIds,
     linkProvider,
     updateProfile,
@@ -93,22 +94,30 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ isOpen, onCl
   const [deleting, setDeleting] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
 
+  const rawAvatarUrl = profile?.photoURL || user?.photoURL || '';
+
   useEffect(() => {
-    if (!isOpen || !profile) return;
+    setImgFailed(false);
+  }, [rawAvatarUrl]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    clearAuthError();
+    if (!profile) return;
     setDisplayName(profile.displayName || '');
     setTagline(profile.tagline || '');
     setTimezone(profile.timezone || getDefaultTimezone());
     setStatusNote(null);
     setClearLocalOnSignOut(false);
     setConfirmDeleteStep(false);
-  }, [isOpen, profile]);
+  }, [isOpen, profile, clearAuthError]);
 
   if (!isOpen || !user) return null;
 
   const tzOptions = Array.from(new Set([timezone, getDefaultTimezone(), ...COMMON_TIMEZONES])).filter(
     Boolean
   );
-  const avatarUrl = !imgFailed ? profile?.photoURL || user.photoURL || '' : '';
+  const avatarUrl = !imgFailed ? rawAvatarUrl : '';
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -135,14 +144,18 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ isOpen, onCl
 
   const handleSyncNow = async () => {
     setStatusNote(null);
-    await syncNow();
-    setStatusNote({ type: 'success', text: 'Cloud sync complete.' });
+    const ok = await syncNow();
+    if (ok) {
+      setStatusNote({ type: 'success', text: 'Cloud sync complete.' });
+    }
   };
 
   const handlePushPrefs = async () => {
     setStatusNote(null);
-    await pushLocalPreferences();
-    setStatusNote({ type: 'success', text: 'This device’s settings were pushed to your account.' });
+    const ok = await pushLocalPreferences();
+    if (ok) {
+      setStatusNote({ type: 'success', text: 'This device’s settings were pushed to your account.' });
+    }
   };
 
   const handleSignOut = async () => {
@@ -221,9 +234,11 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ isOpen, onCl
                     Private
                   </span>
                 </div>
-                <p className="text-sm text-gray-500 dark:text-gray-400 truncate">
-                  {user.email || profile?.email}
-                </p>
+                {(user.email || profile?.email) && (
+                  <p className="text-sm text-gray-500 dark:text-gray-400 truncate">
+                    {user.email || profile?.email}
+                  </p>
+                )}
                 <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
                   Member since {formatMemberSince(profile?.createdAt)}
                 </p>

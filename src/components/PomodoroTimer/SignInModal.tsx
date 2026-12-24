@@ -113,7 +113,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="absolute top-3.5 right-3.5 p-1.5 rounded-lg text-white/85 hover:text-white hover:bg-white/15 transition-colors"
+              className="absolute top-2.5 right-2.5 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-white/85 hover:text-white hover:bg-white/15 transition-colors"
               aria-label="Close sign in dialog"
             >
               <X className="w-5 h-5" />
@@ -257,7 +257,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="w-full py-2 text-xs font-medium text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200 transition-colors"
+                className="w-full min-h-[44px] py-2 text-xs font-medium text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200 transition-colors"
               >
                 Continue in Free Mode
               </button>

@@ -2059,7 +2059,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
 
               {/* Top Right: Live-Brewing Anime Progress Cup (always visible as gentle visual anchor) */}
               {showProgressCup && (
-                <div className="fixed top-4 right-4 z-20">
+                <div className="fixed top-[76px] right-3 sm:top-4 sm:right-4 z-20">
                   <CoffeeProgressCup
                     progressPercent={sessionProgressPercent}
                     sessionKind={sessionKind}
