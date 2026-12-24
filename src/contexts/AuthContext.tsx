@@ -1,6 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
+  GithubAuthProvider,
   GoogleAuthProvider,
+  linkWithPopup,
   onAuthStateChanged,
   signInWithPopup,
   signOut,
@@ -17,6 +19,25 @@ import {
   updateUserProfileFields,
   UserProfileDoc,
 } from '../sync/cloudSync';
+
+export type AuthProviderId = 'google' | 'github';
+
+const PROVIDER_LABELS: Record<AuthProviderId, string> = {
+  google: 'Google',
+  github: 'GitHub',
+};
+
+const createAuthProvider = (providerId: AuthProviderId) => {
+  if (providerId === 'github') {
+    const provider = new GithubAuthProvider();
+    provider.addScope('read:user');
+    provider.addScope('user:email');
+    return provider;
+  }
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  return provider;
+};
 
 const POPUP_FALLBACK_ERROR_CODES = new Set([
   'auth/popup-blocked',
@@ -57,8 +78,12 @@ export interface AuthContextValue {
   authError: string | null;
   authFallbackUrl: string | null;
   isEmbeddedPreview: boolean;
+  linkedProviderIds: string[];
   clearAuthError: () => void;
+  signInWithProvider: (providerId: AuthProviderId) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
+  signInWithGitHub: () => Promise<void>;
+  linkProvider: (providerId: AuthProviderId) => Promise<void>;
   signOutUser: (clearLocalData?: boolean) => Promise<void>;
   updateProfile: (updates: {
     displayName?: string;
@@ -79,6 +104,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [syncState, setSyncState] = useState<SyncStatus>('idle');
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [linkedProviderIds, setLinkedProviderIds] = useState<string[]>([]);
   const [authFallbackUrl, setAuthFallbackUrl] = useState<string | null>(() =>
     isInEmbeddedIframe() ? getStandaloneSignInUrl() : null
   );
@@ -117,6 +143,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (cancelled) return;
       setUser(nextUser);
+      setLinkedProviderIds(
+        nextUser?.providerData?.map((p) => p.providerId).filter(Boolean) ?? []
+      );
 
       if (!nextUser) {
         setProfile(null);
@@ -174,7 +203,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setAuthError(null);
   }, []);
 
-  const signInWithGoogle = useCallback(async () => {
+  const signInWithProvider = useCallback(async (providerId: AuthProviderId) => {
     if (!isFirebaseConfigured || !auth) {
       setAuthError('Cloud sync is not configured in this build.');
       return;
@@ -188,9 +217,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
+    const label = PROVIDER_LABELS[providerId];
     setAuthError(null);
-    const provider = new GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: 'select_account' });
+    const provider = createAuthProvider(providerId);
 
     try {
       await signInWithPopup(auth, provider);
@@ -204,16 +233,72 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setAuthFallbackUrl(standaloneUrl.toString());
         if (code === 'auth/unauthorized-domain') {
           setAuthError(
-            'This domain is still propagating or not authorized for Google Sign-In. Open in a standalone browser tab or wait ~60s and retry.'
+            `This domain is still propagating or not authorized for ${label} Sign-In. Open in a standalone browser tab or wait ~60s and retry.`
           );
         } else if (code === 'auth/popup-blocked') {
-          setAuthError('Sign-in popup was blocked by your browser. Allow popups or open in a standalone tab.');
+          setAuthError(
+            `Sign-in popup was blocked by your browser. Allow popups or open in a standalone tab.`
+          );
         } else {
-          setAuthError('Google Sign-In popup was closed before completing.');
+          setAuthError(`${label} Sign-In popup was closed before completing.`);
         }
+      } else if (code === 'auth/account-exists-with-different-credential') {
+        const otherProvider = providerId === 'github' ? 'Google' : 'GitHub';
+        setAuthError(
+          `An account with this email already exists using ${otherProvider}. Sign in with ${otherProvider} first, then link ${label} in your Profile settings.`
+        );
+      } else if (code === 'auth/operation-not-allowed') {
+        setAuthError(
+          `${label} Sign-In is not enabled yet for this project. Try another provider or enable ${label} in Firebase Authentication.`
+        );
       } else {
-        setAuthError(err instanceof Error ? err.message : 'Could not sign in with Google.');
+        setAuthError(err instanceof Error ? err.message : `Could not sign in with ${label}.`);
       }
+    }
+  }, []);
+
+  const signInWithGoogle = useCallback(async () => {
+    await signInWithProvider('google');
+  }, [signInWithProvider]);
+
+  const signInWithGitHub = useCallback(async () => {
+    await signInWithProvider('github');
+  }, [signInWithProvider]);
+
+  const linkProvider = useCallback(async (providerId: AuthProviderId) => {
+    if (!isFirebaseConfigured || !auth?.currentUser) {
+      setAuthError('Sign in first before linking another provider.');
+      return;
+    }
+
+    const label = PROVIDER_LABELS[providerId];
+    setAuthError(null);
+    const provider = createAuthProvider(providerId);
+
+    try {
+      const result = await linkWithPopup(auth.currentUser, provider);
+      setLinkedProviderIds(
+        result.user.providerData?.map((p) => p.providerId).filter(Boolean) ?? []
+      );
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/credential-already-in-use') {
+        setAuthError(`That ${label} account is already linked to a different Caffeination profile.`);
+      } else if (code === 'auth/provider-already-linked') {
+        setAuthError(`${label} is already linked to your account.`);
+      } else if (code === 'auth/popup-blocked') {
+        setAuthError('Popup was blocked by your browser. Allow popups and try again.');
+      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setAuthError(`${label} linking popup was closed before completing.`);
+      } else if (code === 'auth/operation-not-allowed') {
+        setAuthError(`${label} Sign-In is not enabled yet in Firebase Authentication.`);
+      } else {
+        setAuthError(err instanceof Error ? err.message : `Could not link ${label}.`);
+      }
+      throw err;
     }
   }, []);
 
@@ -225,6 +310,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       setUser(null);
       setProfile(null);
+      setLinkedProviderIds([]);
       setSyncState('idle');
       setLastSyncedAt(null);
       setAuthError(null);
@@ -295,6 +381,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       setUser(null);
       setProfile(null);
+      setLinkedProviderIds([]);
       setSyncState('idle');
       setLastSyncedAt(null);
     } catch (err) {
@@ -316,8 +403,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         authError,
         authFallbackUrl,
         isEmbeddedPreview,
+        linkedProviderIds,
         clearAuthError,
+        signInWithProvider,
         signInWithGoogle,
+        signInWithGitHub,
+        linkProvider,
         signOutUser,
         updateProfile,
         syncNow,

@@ -296,7 +296,7 @@ export const SessionSummaryModal: React.FC<SessionSummaryModalProps> = ({
                     <span>Unlock Streaks, Daily Goals &amp; Analytics</span>
                   </div>
                   <p className="text-xs text-gray-600 dark:text-gray-400 leading-relaxed">
-                    Sign in with Google to save this session to your private profile, unlock Kyoto
+                    Sign in to save this session to your private profile, unlock Kyoto
                     Matcha Latte, and sync your Loyalty Card across devices.
                   </p>
                   <button

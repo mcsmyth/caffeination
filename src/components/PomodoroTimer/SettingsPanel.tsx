@@ -504,7 +504,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                             Daily Target &amp; Streaks
                           </p>
                           <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
-                            Sign in with Google to track daily goals
+                            Sign in to track daily goals
                           </p>
                         </div>
                       </div>
@@ -902,11 +902,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                           </div>
                           <div>
                             <p className="text-[15px] font-semibold text-gray-900 dark:text-white">
-                              Sign in with Google
+                              Sign in to Caffeination
                             </p>
                             <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 leading-relaxed">
                               Sync tasks, loyalty stamps, custom timers, streaks, and analytics
-                              privately across your devices.
+                              privately across your devices with Google or GitHub.
                             </p>
                           </div>
                         </div>
@@ -915,7 +915,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                           onClick={handleSignInClick}
                           className="w-full min-h-[44px] px-4 rounded-xl text-sm font-semibold bg-amber-500 hover:bg-amber-600 text-white transition-colors"
                         >
-                          Continue with Google
+                          Sign In
                         </button>
                       </div>
                     )}
@@ -989,7 +989,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 </div>
                 <p className="text-[11px] text-gray-500 dark:text-gray-400 px-3 mt-2">
                   {user
-                    ? 'Your data is synced privately to your Google account with an offline local copy.'
+                    ? 'Your data is synced privately to your account with an offline local copy.'
                     : 'Stored locally on this device.'}
                 </p>
               </section>

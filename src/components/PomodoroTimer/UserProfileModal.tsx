@@ -5,6 +5,7 @@ import {
   Cloud,
   CloudOff,
   Flame,
+  Link2,
   Loader2,
   Lock,
   LogOut,
@@ -15,7 +16,7 @@ import {
   X,
   AlertCircle,
 } from 'lucide-react';
-import { useAuth } from '../../contexts/AuthContext';
+import { AuthProviderId, useAuth } from '../../contexts/AuthContext';
 import { getDefaultTimezone } from '../../sync/cloudSync';
 
 interface UserProfileModalProps {
@@ -70,6 +71,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ isOpen, onCl
     syncState,
     lastSyncedAt,
     authError,
+    linkedProviderIds,
+    linkProvider,
     updateProfile,
     syncNow,
     pushLocalPreferences,
@@ -81,6 +84,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ isOpen, onCl
   const [tagline, setTagline] = useState('');
   const [timezone, setTimezone] = useState(getDefaultTimezone);
   const [saving, setSaving] = useState(false);
+  const [linkingProvider, setLinkingProvider] = useState<AuthProviderId | null>(null);
   const [statusNote, setStatusNote] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
@@ -359,6 +363,70 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ isOpen, onCl
                 <span>{saving ? 'Saving...' : 'Save Profile'}</span>
               </button>
             </form>
+
+            {/* Connected Sign-In Methods */}
+            <div className="pt-4 border-t border-gray-200 dark:border-gray-800 space-y-2.5">
+              <div className="flex items-center gap-2 text-sm font-semibold text-gray-800 dark:text-gray-200">
+                <Link2 className="w-4 h-4 text-amber-500" />
+                <span>Sign-In Methods</span>
+              </div>
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                Link multiple providers so you can sign into the same profile from any device.
+              </p>
+              <div className="space-y-2">
+                {(
+                  [
+                    { id: 'google', firebaseId: 'google.com', label: 'Google' },
+                    { id: 'github', firebaseId: 'github.com', label: 'GitHub' },
+                  ] as const
+                ).map((item) => {
+                  const isLinked = linkedProviderIds.includes(item.firebaseId);
+                  const isLinking = linkingProvider === item.id;
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-gray-50 dark:bg-gray-800/70 border border-gray-200/80 dark:border-gray-700/70"
+                    >
+                      <span className="text-xs font-semibold text-gray-800 dark:text-gray-200">
+                        {item.label}
+                      </span>
+                      {isLinked ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                          <Check className="w-3 h-3" />
+                          Connected
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={linkingProvider !== null}
+                          onClick={() => {
+                            setLinkingProvider(item.id);
+                            setStatusNote(null);
+                            void linkProvider(item.id)
+                              .then(() => {
+                                setStatusNote({
+                                  type: 'success',
+                                  text: `${item.label} linked to your account.`,
+                                });
+                              })
+                              .catch(() => {
+                                // AuthContext surfaces the friendly authError banner
+                              })
+                              .finally(() => {
+                                setLinkingProvider(null);
+                              });
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-800 dark:text-gray-100 border border-gray-300 dark:border-gray-600 transition-colors disabled:opacity-50"
+                        >
+                          {isLinking && <Loader2 className="w-3 h-3 animate-spin" />}
+                          <span>{isLinking ? 'Linking...' : `Link ${item.label}`}</span>
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
 
             {/* Cloud Sync Status & Actions */}
             <div className="pt-4 border-t border-gray-200 dark:border-gray-800 space-y-3">

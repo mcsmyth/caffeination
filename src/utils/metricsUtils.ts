@@ -115,7 +115,7 @@ export const METRIC_FEATURE_LABELS: Record<MetricFeatureKey, string> = {
   music_toggle: 'Lofi Music Toggled',
   scene_change: 'Café Scene Changed',
   sign_in_prompt: 'Sign-In Modal Opened',
-  sign_in_complete: 'Google Sign-In Completed',
+  sign_in_complete: 'Sign-In Completed',
   analytics_view: 'Analytics Viewed',
   feedback_submit: 'Feedback Submitted',
   waitlist_signup: 'iOS Waitlist Joined',
