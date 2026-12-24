@@ -146,6 +146,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   } = useAuth();
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('timer');
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [selectedImageId, setSelectedImageId] = useState<string>(getSelectedCoffeeShopImageId);
   const [selectedSongIndex, setSelectedSongIndexState] = useState<number>(() =>
     getSelectedSongIndex(MUSIC_PLAYLIST.length)
@@ -307,6 +308,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const wakeLockSupported = isWakeLockSupported();
   const ambienceActive = hasActiveAmbientTracks(ambientVolumes);
 
+  const handleSelectTab = (tabId: SettingsTab) => {
+    setActiveTab(tabId);
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  };
+
   const tabs: Array<{ id: SettingsTab; label: string }> = [
     { id: 'timer', label: 'Timer' },
     { id: 'audio', label: 'Audio & Scene' },
@@ -359,8 +367,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   type="button"
                   role="tab"
                   aria-selected={selected}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`min-h-[36px] px-2 rounded-lg text-[13px] font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-amber-500/70 ${
+                  onClick={() => handleSelectTab(tab.id)}
+                  className={`min-h-[36px] px-1.5 rounded-lg text-[12px] sm:text-[13px] font-semibold whitespace-nowrap transition-all focus:outline-none focus:ring-2 focus:ring-amber-500/70 ${
                     selected
                       ? 'bg-white dark:bg-[#2c2c2e] text-gray-900 dark:text-white shadow-sm'
                       : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white'
@@ -374,7 +382,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
 
         {/* Tab Content */}
-        <div className="flex-1 overflow-y-auto px-4 py-5 space-y-6">
+        <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-4 py-5 space-y-6">
           {/* ── TAB 1: TIMER & EXPERIENCE ── */}
           {activeTab === 'timer' && (
             <>
@@ -875,9 +883,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                             <p className="text-[15px] font-semibold text-gray-900 dark:text-white truncate">
                               {profile?.displayName || user.displayName || 'Coffee Focus User'}
                             </p>
-                            <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
-                              {user.email}
-                            </p>
+                            {(user.email || profile?.email) && (
+                              <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                                {user.email || profile?.email}
+                              </p>
+                            )}
                             <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium mt-0.5 capitalize flex items-center gap-1">
                               <Cloud className="w-3 h-3" />
                               Private sync: {syncState}
