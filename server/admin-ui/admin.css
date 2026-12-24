@@ -12,14 +12,16 @@
 * { box-sizing: border-box; }
 body {
   margin: 0;
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: 'Google Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   background: var(--bg);
   color: var(--ink);
 }
 .top, main { max-width: 960px; margin: 0 auto; padding: 24px; }
 .top { display: flex; justify-content: space-between; gap: 16px; align-items: center; }
-.eyebrow { margin: 0; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-size: 12px; }
-h1, h2 { margin: 0 0 12px; }
+.eyebrow { margin: 0; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-size: 12px; font-weight: 500; }
+h1, h2 { margin: 0 0 12px; font-weight: 600; letter-spacing: -0.01em; }
 .card {
   background: var(--card);
   border: 1px solid var(--line);
