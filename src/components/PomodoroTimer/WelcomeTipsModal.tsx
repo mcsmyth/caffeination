@@ -43,9 +43,14 @@ const WELCOME_TIPS: TipItem[] = [
   },
 ];
 
+const INTERNAL_BOOT_STORAGE_KEYS = new Set(['pomodoro_indexeddb_migrated_v1']);
+
+const isInternalBootKey = (key: string): boolean =>
+  INTERNAL_BOOT_STORAGE_KEYS.has(key) || key.startsWith('firebase:');
+
 /**
- * Returns true only for brand-new visitors who have no cookies and no cached localStorage data.
- * Must be called synchronously during initial mount (before analytics/metrics effects write keys).
+ * Returns true only for brand-new visitors who have no cookies and no cached user data in localStorage.
+ * Ignores internal boot keys written automatically before React mounts (e.g. IndexedDB migration flag, Firebase SDK keys).
  */
 export const shouldShowWelcomeTips = (): boolean => {
   if (typeof window === 'undefined') return false;
@@ -53,8 +58,11 @@ export const shouldShowWelcomeTips = (): boolean => {
     if (typeof document !== 'undefined' && document.cookie.trim().length > 0) {
       return false;
     }
-    if (window.localStorage.length > 0) {
-      return false;
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (key && !isInternalBootKey(key)) {
+        return false;
+      }
     }
     return true;
   } catch {
