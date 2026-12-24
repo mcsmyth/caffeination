@@ -24,6 +24,11 @@ import { CommandPalette } from './CommandPalette';
 import { AccountMenu } from './AccountMenu';
 import { UserProfileModal } from './UserProfileModal';
 import { SignInModal } from './SignInModal';
+import {
+  markWelcomeTipsSeen,
+  shouldShowWelcomeTips,
+  WelcomeTipsModal,
+} from './WelcomeTipsModal';
 import { AnimeDrinkIcon, AnimeStampIcon } from './AnimeDrinkIcon';
 import { DrinkPickerModal } from './DrinkPickerModal';
 import { LoyaltyCardModal } from './LoyaltyCardModal';
@@ -237,6 +242,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isProfileOpen, setIsProfileOpen] = useState<boolean>(false);
   const [isSignInOpen, setIsSignInOpen] = useState<boolean>(false);
+  const [isWelcomeTipsOpen, setIsWelcomeTipsOpen] = useState<boolean>(() => shouldShowWelcomeTips());
   const [isDrinkPickerOpen, setIsDrinkPickerOpen] = useState<boolean>(false);
   const [isLoyaltyCardOpen, setIsLoyaltyCardOpen] = useState<boolean>(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState<boolean>(false);
@@ -988,6 +994,9 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           setIsCommandPaletteOpen(false);
         } else if (isSignInOpen) {
           setIsSignInOpen(false);
+        } else if (isWelcomeTipsOpen) {
+          markWelcomeTipsSeen();
+          setIsWelcomeTipsOpen(false);
         } else if (isDrinkPickerOpen) {
           setIsDrinkPickerOpen(false);
         } else if (isLoyaltyCardOpen) {
@@ -1015,6 +1024,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         isCommandPaletteOpen ||
         isProfileOpen ||
         isSignInOpen ||
+        isWelcomeTipsOpen ||
         isDrinkPickerOpen ||
         isLoyaltyCardOpen
       )
@@ -1074,6 +1084,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
     isQuickCaptureOpen,
     isCommandPaletteOpen,
     isSignInOpen,
+    isWelcomeTipsOpen,
     isDrinkPickerOpen,
     isLoyaltyCardOpen,
     isProfileOpen,
@@ -1608,6 +1619,15 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
         iconName: 'repeat',
         onSelect: () =>
           setCycleSettings({ autoStartFocus: !cycleSettings.autoStartFocus }),
+      },
+      {
+        id: 'open-welcome-tips',
+        title: 'Quick Tips & How to Use',
+        subtitle: 'Overview of timers, drinks, ambience, PiP, shortcuts & sync',
+        category: 'Navigation & Data',
+        keywords: ['tips', 'help', 'guide', 'welcome', 'onboarding', 'how to', 'features'],
+        iconName: 'sparkles',
+        onSelect: () => setIsWelcomeTipsOpen(true),
       }
     );
 
@@ -2469,6 +2489,14 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           setIsSettingsOpen(false);
           setFeedbackModalTab(tab);
         }}
+      />
+
+      {/* First-Time Visitor Quick Tips Modal */}
+      <WelcomeTipsModal
+        isOpen={isWelcomeTipsOpen}
+        onClose={() => setIsWelcomeTipsOpen(false)}
+        onOpenSignIn={isCloudConfigured ? () => openSignInModal('other') : undefined}
+        isSignedIn={Boolean(user)}
       />
 
       {/* Sign In Modal */}
