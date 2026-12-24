@@ -1620,7 +1620,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
             title: 'Open User Profile',
             subtitle: `Private account (${profile?.displayName || user.email || 'Signed in'})`,
             category: 'Account',
-            keywords: ['profile', 'account', 'user', 'sync', 'google', 'stats'],
+            keywords: ['profile', 'account', 'user', 'sync', 'google', 'github', 'stats'],
             iconName: 'user',
             onSelect: () => {
               setShowAnalytics(false);
@@ -1640,7 +1640,7 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
           },
           {
             id: 'account-sign-out',
-            title: 'Sign Out of Google Account',
+            title: 'Sign Out of Account',
             subtitle: 'Return to local Guest Mode on this device',
             category: 'Account',
             keywords: ['logout', 'sign out', 'disconnect', 'account'],
@@ -1653,12 +1653,13 @@ export const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ isDarkMode, setIsD
       } else {
         cmds.push({
           id: 'account-sign-in',
-          title: 'Sign In with Google',
+          title: 'Sign In (Google or GitHub)',
           subtitle: 'Unlock Todo List, custom timers, analytics, streaks & cloud sync',
           category: 'Account',
           keywords: [
             'login',
             'google',
+            'github',
             'oauth',
             'account',
             'profile',
