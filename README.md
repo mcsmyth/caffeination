@@ -87,7 +87,30 @@ If music still doesn't work, open your browser's developer console (F12) to see 
 - Lucide React for icons
 - Web Audio API for notifications and background music
 
+## Admin backoffice
+
+The first admin backoffice is served by the Node server, not GitHub Pages.
+
+```bash
+npm run build
+FIREBASE_SERVICE_ACCOUNT_JSON='...' \
+npm run start:server
+```
+
+Then open `http://localhost:8080/admin`.
+
+Access rules:
+
+- Only allowlisted accounts can use `/api/admin/*`. The check stays on the server.
+- If `ADMIN_ALLOWLIST` is unset, the server defaults to `owner@example.com`.
+- Set `ADMIN_ALLOWLIST` to override that list. An explicit empty value denies everyone.
+- Lookups and corrections use the Firebase Admin SDK on the server.
+- Service-account credentials must stay in server environment variables. Do not put them in the client or commit them.
+
+See `.env.example` for the server variables.
+
 ## License
 
 MIT
+
 

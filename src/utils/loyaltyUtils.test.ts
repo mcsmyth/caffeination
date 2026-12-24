@@ -191,4 +191,28 @@ describe('loyaltyUtils & brewDrinks', () => {
     ]);
     expect(merged.updatedAt).toBe(5000);
   });
+
+  test('mergeLoyaltyStates lets a newer lower stamp count win so admin corrections stick', () => {
+    const merged = mergeLoyaltyStates(
+      {
+        totalStamps: 12,
+        completedCards: 1,
+        selectedDrinkId: 'espresso',
+        claimedOrderKeys: ['2026-12-22:morning-roast'],
+        updatedAt: 2000,
+      },
+      {
+        totalStamps: 7,
+        completedCards: 0,
+        selectedDrinkId: 'pour-over',
+        claimedOrderKeys: ['2026-12-22:deep-pour'],
+        updatedAt: 9000,
+      }
+    );
+
+    expect(merged.totalStamps).toBe(7);
+    expect(merged.completedCards).toBe(0);
+    expect(merged.selectedDrinkId).toBe('pour-over');
+    expect(merged.updatedAt).toBe(9000);
+  });
 });

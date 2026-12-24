@@ -1,25 +1,29 @@
 # Exclude dev/source/git files from Cloud Run --no-build source uploads
-# Keep build/, server.js, Procfile, and package.json
-.git/
-.gitignore
-.github/
-.vscode/
-.env
-.env.*
-node_modules/
-src/
-public/
-tests/
-e2e/
-playwright.config.*
-tsconfig.json
-tailwind.config.js
-postcss.config.js
-*.md
+# Keep build/, node_modules/ (pruned to runtime deps), server.js, server/, Procfile, package.json, and public Firebase web config
+/.git/
+/.gitignore
+/.github/
+/.vscode/
+/.env
+/.env.*
+/node_modules/.cache/
+/.cache/
+/coverage/
+/src/
+/public/
+/tests/
+/e2e/
+/playwright.config.*
+/tsconfig.json
+/tailwind.config.js
+/postcss.config.js
+/*.md
 *.log
-build/static/js/*.map
-build/static/css/*.map
-firebase-blueprint.json
-firestore.rules
-.firebaserc
-firebase-applet-config.json
+/build/static/js/*.map
+/build/static/css/*.map
+*.d.ts
+*.tsbuildinfo
+/firebase-blueprint.json
+/firestore.rules
+/.firebaserc
+# firebase-applet-config.json is public web config used by the admin sign-in page
