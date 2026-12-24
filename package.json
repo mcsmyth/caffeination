@@ -19,6 +19,7 @@
   "scripts": {
     "start": "react-scripts start",
     "build": "react-scripts build",
+    "build:cloudrun": "PUBLIC_URL=/ react-scripts build",
     "test": "react-scripts test",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
