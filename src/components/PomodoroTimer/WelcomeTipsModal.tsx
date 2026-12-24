@@ -43,14 +43,19 @@ const WELCOME_TIPS: TipItem[] = [
   },
 ];
 
-const INTERNAL_BOOT_STORAGE_KEYS = new Set(['pomodoro_indexeddb_migrated_v1']);
+const INTERNAL_BOOT_STORAGE_KEYS = new Set([
+  'pomodoro_indexeddb_migrated_v1',
+  'pomodoro_first_visit_date_v1',
+  'pomodoro_anon_visitor_id',
+  'pomodoro_soft_launch_metrics_v1',
+]);
 
 const isInternalBootKey = (key: string): boolean =>
   INTERNAL_BOOT_STORAGE_KEYS.has(key) || key.startsWith('firebase:');
 
 /**
  * Returns true only for brand-new visitors who have no cookies and no cached user data in localStorage.
- * Ignores internal boot keys written automatically before React mounts (e.g. IndexedDB migration flag, Firebase SDK keys).
+ * Ignores internal boot & passive telemetry keys written automatically on page load.
  */
 export const shouldShowWelcomeTips = (): boolean => {
   if (typeof window === 'undefined') return false;
@@ -127,7 +132,7 @@ export const WelcomeTipsModal: React.FC<WelcomeTipsModalProps> = ({
       {/* Modal */}
       <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 pointer-events-none">
         <div
-          className="pointer-events-auto w-full max-w-md max-h-[90vh] flex flex-col rounded-2xl bg-white dark:bg-gray-900 shadow-2xl border border-gray-200/80 dark:border-gray-800 overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+          className="pointer-events-auto w-full max-w-lg max-h-[90vh] flex flex-col rounded-2xl bg-white dark:bg-gray-900 shadow-2xl border border-gray-200/80 dark:border-gray-800 overflow-hidden animate-in fade-in zoom-in-95 duration-150"
           role="dialog"
           aria-modal="true"
           aria-label="Welcome to Caffeination — Quick Tips"
@@ -143,40 +148,44 @@ export const WelcomeTipsModal: React.FC<WelcomeTipsModalProps> = ({
               <X className="w-5 h-5" />
             </button>
 
-            <div className="text-3xl mb-1.5" aria-hidden="true">
-              ☕
+            <div className="flex items-center gap-2.5 pr-10">
+              <span className="text-2xl leading-none" aria-hidden="true">
+                ☕
+              </span>
+              <h2 className="text-xl sm:text-2xl font-bold tracking-tight">
+                Welcome to Caffeination
+              </h2>
             </div>
-            <h2 className="text-xl sm:text-2xl font-bold tracking-tight pr-8">
-              Welcome to Caffeination
-            </h2>
             <p className="text-white/90 text-xs sm:text-sm mt-1">
               Your cozy focus café — quick tips to get the most out of your session.
             </p>
           </div>
 
           {/* Scrollable Tips Body */}
-          <div className="flex-1 overflow-y-auto px-6 py-4 space-y-3">
-            {WELCOME_TIPS.map((tip) => (
-              <div
-                key={tip.title}
-                className="flex items-start gap-3 rounded-xl p-2.5 bg-amber-50/50 dark:bg-gray-800/60 border border-amber-100/80 dark:border-gray-800"
-              >
-                <span
-                  className="text-xl leading-none flex-shrink-0 mt-0.5 select-none"
-                  aria-hidden="true"
+          <div className="flex-1 overflow-y-auto px-5 py-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {WELCOME_TIPS.map((tip) => (
+                <div
+                  key={tip.title}
+                  className="flex items-start gap-2.5 rounded-xl p-3 bg-amber-50/50 dark:bg-gray-800/60 border border-amber-100/80 dark:border-gray-800"
                 >
-                  {tip.emoji}
-                </span>
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-gray-900 dark:text-gray-100 leading-snug">
-                    {tip.title}
-                  </p>
-                  <p className="text-xs text-gray-600 dark:text-gray-400 mt-0.5 leading-relaxed">
-                    {tip.description}
-                  </p>
+                  <span
+                    className="text-lg leading-none flex-shrink-0 mt-0.5 select-none"
+                    aria-hidden="true"
+                  >
+                    {tip.emoji}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-gray-900 dark:text-gray-100 leading-snug">
+                      {tip.title}
+                    </p>
+                    <p className="text-xs text-gray-600 dark:text-gray-400 mt-0.5 leading-snug">
+                      {tip.description}
+                    </p>
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
 
           {/* Footer CTAs */}
