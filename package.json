@@ -1,8 +1,8 @@
 {
-  "name": "coffee-timer",
+  "name": "caffeination",
   "version": "0.1.0",
   "private": true,
-  "homepage": "https://mcsmyth.github.io/coffee-timer",
+  "homepage": "https://caffeination.cloud.run",
   "dependencies": {
     "firebase-admin": "^13.6.0"
   },

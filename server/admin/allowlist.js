@@ -2,7 +2,6 @@
 
 const EMAIL_RE = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 const UID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
-const DEFAULT_ADMIN_EMAIL = 'owner@example.com';
 
 const parseAllowlist = (raw) => {
   const emails = new Set();
@@ -31,7 +30,7 @@ const parseAllowlist = (raw) => {
 
 const resolveAllowlist = (raw) => {
   if (raw === undefined || raw === null) {
-    return parseAllowlist(DEFAULT_ADMIN_EMAIL);
+    return parseAllowlist('');
   }
   return parseAllowlist(raw);
 };
@@ -45,7 +44,6 @@ const isAllowlisted = (allowlist, identity) => {
 };
 
 module.exports = {
-  DEFAULT_ADMIN_EMAIL,
   parseAllowlist,
   resolveAllowlist,
   isAllowlisted,

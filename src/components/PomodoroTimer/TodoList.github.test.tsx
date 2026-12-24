@@ -41,12 +41,12 @@ const mockGitHubResponses = () => {
   jest.spyOn(global, 'fetch').mockImplementation(async (input) => {
     const url = String(input);
     if (url.endsWith('/user')) {
-      return new Response(JSON.stringify({ login: 'mcsmyth' }), {
+      return new Response(JSON.stringify({ login: 'octocat' }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       });
     }
-    if (url.includes('involves%3Amcsmyth')) {
+    if (url.includes('involves%3Aoctocat')) {
       return new Response(
         JSON.stringify({
           items: [
@@ -54,13 +54,13 @@ const mockGitHubResponses = () => {
               id: 201,
               number: 9,
               title: 'Add owner-only admin backoffice',
-              html_url: 'https://github.com/mcsmyth/coffee-timer/pull/9',
-              repository_url: 'https://api.github.com/repos/mcsmyth/coffee-timer',
+              html_url: 'https://github.com/octocat/caffeination/pull/9',
+              repository_url: 'https://api.github.com/repos/octocat/caffeination',
               pull_request: {},
               draft: false,
               labels: [{ name: 'feature', color: '0e8a16' }],
               updated_at: '2026-12-23T03:27:48Z',
-              user: { login: 'mcsmyth' },
+              user: { login: 'octocat' },
             },
           ],
         }),
@@ -74,11 +74,11 @@ const mockGitHubResponses = () => {
             id: 202,
             number: 14,
             title: 'Fix dark mode contrast on timer',
-            html_url: 'https://github.com/mcsmyth/coffee-timer/issues/14',
-            repository_url: 'https://api.github.com/repos/mcsmyth/coffee-timer',
+            html_url: 'https://github.com/octocat/caffeination/issues/14',
+            repository_url: 'https://api.github.com/repos/octocat/caffeination',
             labels: [{ name: 'bug', color: 'd73a4a' }],
             updated_at: '2026-12-24T08:00:00Z',
-            user: { login: 'mcsmyth' },
+            user: { login: 'octocat' },
           },
         ],
       }),
@@ -155,7 +155,7 @@ describe('TodoList GitHub integration', () => {
       await flushPromises();
     });
 
-    expect(container.textContent).toContain('@mcsmyth');
+    expect(container.textContent).toContain('@octocat');
     expect(container.textContent).toContain('Add owner-only admin backoffice');
     expect(container.textContent).toContain('Fix dark mode contrast on timer');
 
@@ -182,7 +182,7 @@ describe('TodoList GitHub integration', () => {
 
     expect(container.textContent).toContain('Issue #14: Fix dark mode contrast on timer');
     const link = container.querySelector(
-      'a[href="https://github.com/mcsmyth/coffee-timer/issues/14"]'
+      'a[href="https://github.com/octocat/caffeination/issues/14"]'
     );
     expect(link).not.toBeNull();
     expect(container.querySelector('[aria-label="Added to tasks"]')).not.toBeNull();

@@ -3,7 +3,7 @@
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('http');
-const { DEFAULT_ADMIN_EMAIL, parseAllowlist, resolveAllowlist, isAllowlisted } = require('./allowlist');
+const { parseAllowlist, resolveAllowlist, isAllowlisted } = require('./allowlist');
 const { applyLoyaltyPatch, applyPreferencesPatch, applyTodoPatch } = require('./sanitize');
 const { createAdminService } = require('./service');
 const { handleAdminRequest } = require('./http');
@@ -54,23 +54,19 @@ describe('admin allowlist', () => {
     assert.equal(isAllowlisted(allowlist, { uid: 'abc', email: 'owner@example.com', emailVerified: true }), false);
   });
 
-  it('treats the default owner email as allowed when ADMIN_ALLOWLIST is unset', () => {
+  it('denies everyone when ADMIN_ALLOWLIST is unset (fail-closed)', () => {
     const allowlist = resolveAllowlist(undefined);
-    assert.equal(allowlist.configured, true);
+    assert.equal(allowlist.configured, false);
     assert.equal(
-      isAllowlisted(allowlist, { uid: 'other', email: DEFAULT_ADMIN_EMAIL, emailVerified: true }),
-      true
-    );
-    assert.equal(
-      isAllowlisted(allowlist, { uid: 'other', email: 'other@example.com', emailVerified: true }),
+      isAllowlisted(allowlist, { uid: 'other', email: 'owner@example.com', emailVerified: true }),
       false
     );
   });
 
   it('matches a configured email or uid and rejects other accounts', () => {
-    const allowlist = parseAllowlist('Owner@Example.com, uid-mark-1');
+    const allowlist = parseAllowlist('Owner@Example.com, uid-owner-1');
     assert.equal(isAllowlisted(allowlist, { uid: 'other', email: 'owner@example.com', emailVerified: true }), true);
-    assert.equal(isAllowlisted(allowlist, { uid: 'uid-mark-1', email: 'other@example.com', emailVerified: true }), true);
+    assert.equal(isAllowlisted(allowlist, { uid: 'uid-owner-1', email: 'other@example.com', emailVerified: true }), true);
     assert.equal(isAllowlisted(allowlist, { uid: 'other', email: 'other@example.com', emailVerified: true }), false);
     assert.equal(isAllowlisted(allowlist, { uid: 'other', email: 'owner@example.com', emailVerified: false }), false);
   });

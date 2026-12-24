@@ -131,7 +131,7 @@ When adding new persisted data, follow the pattern in `todoUtils.ts` or `setting
 
 ### GitHub Pages Deployment
 
-The app is deployed to GitHub Pages with `homepage: "https://mcsmyth.github.io/coffee-timer"` in package.json.
+The app is hosted on Cloud Run at `https://caffeination.cloud.run` (with `homepage: "https://caffeination.cloud.run"` in package.json).
 
 **Important**: All asset paths must respect `process.env.PUBLIC_URL` (see `musicPlaylist.ts:46-48`). When referencing public assets, use the `getSongUrl` pattern or similar.
 

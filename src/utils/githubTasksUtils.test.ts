@@ -20,11 +20,11 @@ describe('githubTasksUtils', () => {
 
   test('extractRepoFullName parses repository_url and falls back to html_url', () => {
     expect(
-      extractRepoFullName('https://api.github.com/repos/mcsmyth/coffee-timer')
-    ).toBe('mcsmyth/coffee-timer');
+      extractRepoFullName('https://api.github.com/repos/octocat/caffeination')
+    ).toBe('octocat/caffeination');
     expect(
-      extractRepoFullName(undefined, 'https://github.com/mcsmyth/coffee-timer/pull/9')
-    ).toBe('mcsmyth/coffee-timer');
+      extractRepoFullName(undefined, 'https://github.com/octocat/caffeination/pull/9')
+    ).toBe('octocat/caffeination');
     expect(extractRepoFullName(undefined, undefined)).toBe('github');
   });
 
@@ -34,23 +34,23 @@ describe('githubTasksUtils', () => {
         id: 101,
         number: 9,
         title: 'Add admin backoffice',
-        html_url: 'https://github.com/mcsmyth/coffee-timer/pull/9',
-        repository_url: 'https://api.github.com/repos/mcsmyth/coffee-timer',
-        pull_request: { url: 'https://api.github.com/repos/mcsmyth/coffee-timer/pulls/9' },
+        html_url: 'https://github.com/octocat/caffeination/pull/9',
+        repository_url: 'https://api.github.com/repos/octocat/caffeination',
+        pull_request: { url: 'https://api.github.com/repos/octocat/caffeination/pulls/9' },
         draft: true,
         labels: [
           { name: 'enhancement', color: 'a2eeef' },
           { name: 'bad-color', color: 'nothex' },
         ],
         updated_at: '2026-12-23T03:27:48Z',
-        user: { login: 'mcsmyth' },
+        user: { login: 'octocat' },
       },
       {
         id: 102,
         number: 12,
         title: 'Fix dark mode contrast',
-        html_url: 'https://github.com/mcsmyth/coffee-timer/issues/12',
-        repository_url: 'https://api.github.com/repos/mcsmyth/coffee-timer',
+        html_url: 'https://github.com/octocat/caffeination/issues/12',
+        repository_url: 'https://api.github.com/repos/octocat/caffeination',
         updated_at: '2026-12-24T01:00:00Z',
         user: { login: 'alice' },
       },
@@ -63,7 +63,7 @@ describe('githubTasksUtils', () => {
       number: 9,
       type: 'pr',
       isDraft: true,
-      repoFullName: 'mcsmyth/coffee-timer',
+      repoFullName: 'octocat/caffeination',
       labels: [
         { name: 'enhancement', color: 'a2eeef' },
         { name: 'bad-color', color: '6b7280' },
@@ -108,19 +108,19 @@ describe('githubTasksUtils', () => {
       id: 9,
       number: 9,
       title: 'A very long pull request title '.repeat(10).trim(),
-      htmlUrl: 'https://github.com/mcsmyth/coffee-timer/pull/9',
-      repoFullName: 'mcsmyth/coffee-timer',
+      htmlUrl: 'https://github.com/octocat/caffeination/pull/9',
+      repoFullName: 'octocat/caffeination',
       type: 'pr',
       isDraft: false,
       labels: [],
       updatedAt: '2026-12-24T10:00:00Z',
-      authorLogin: 'mcsmyth',
+      authorLogin: 'octocat',
     };
 
     const formatted = formatGitHubItemAsTodoText(pr, 200);
     expect(formatted.length).toBeLessThanOrEqual(200);
     expect(formatted.startsWith('PR #9: ')).toBe(true);
-    expect(formatted.endsWith('https://github.com/mcsmyth/coffee-timer/pull/9 #pr')).toBe(true);
+    expect(formatted.endsWith('https://github.com/octocat/caffeination/pull/9 #pr')).toBe(true);
     expect(isGitHubItemInTodos(pr, [{ text: formatted }])).toBe(true);
     expect(isGitHubItemInTodos(pr, [{ text: 'Unrelated task' }])).toBe(false);
   });
@@ -138,12 +138,12 @@ describe('githubTasksUtils', () => {
     const mockFetch = jest.spyOn(global, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
       if (url.endsWith('/user')) {
-        return new Response(JSON.stringify({ login: 'mcsmyth', avatar_url: 'https://img/a.png' }), {
+        return new Response(JSON.stringify({ login: 'octocat', avatar_url: 'https://img/a.png' }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
       }
-      if (url.includes('involves%3Amcsmyth')) {
+      if (url.includes('involves%3Aoctocat')) {
         return new Response(
           JSON.stringify({
             items: [
@@ -151,11 +151,11 @@ describe('githubTasksUtils', () => {
                 id: 1,
                 number: 8,
                 title: 'Add command palette',
-                html_url: 'https://github.com/mcsmyth/coffee-timer/pull/8',
-                repository_url: 'https://api.github.com/repos/mcsmyth/coffee-timer',
+                html_url: 'https://github.com/octocat/caffeination/pull/8',
+                repository_url: 'https://api.github.com/repos/octocat/caffeination',
                 pull_request: {},
                 updated_at: '2026-12-22T23:14:43Z',
-                user: { login: 'mcsmyth' },
+                user: { login: 'octocat' },
               },
             ],
           }),
@@ -169,11 +169,11 @@ describe('githubTasksUtils', () => {
               id: 2,
               number: 9,
               title: 'Add admin backoffice',
-              html_url: 'https://github.com/mcsmyth/coffee-timer/pull/9',
-              repository_url: 'https://api.github.com/repos/mcsmyth/coffee-timer',
+              html_url: 'https://github.com/octocat/caffeination/pull/9',
+              repository_url: 'https://api.github.com/repos/octocat/caffeination',
               pull_request: {},
               updated_at: '2026-12-23T03:27:48Z',
-              user: { login: 'mcsmyth' },
+              user: { login: 'octocat' },
             },
           ],
         }),
@@ -183,7 +183,7 @@ describe('githubTasksUtils', () => {
 
     const res = await fetchGitHubOpenIssuesAndPRs('gho_abc');
     expect(mockFetch).toHaveBeenCalledTimes(3);
-    expect(res.user.login).toBe('mcsmyth');
+    expect(res.user.login).toBe('octocat');
     expect(res.items.map((i) => i.number)).toEqual([9, 8]);
     expect(getCachedGitHubTasks()?.items).toHaveLength(2);
   });
