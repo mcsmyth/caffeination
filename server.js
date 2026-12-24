@@ -315,7 +315,15 @@ const server = http.createServer((req, res) => {
   let pathname = decodeURIComponent(reqUrl.pathname);
 
   if (pathname === '/admin' || pathname.startsWith('/admin/') || pathname.startsWith('/api/admin')) {
-    Promise.resolve(handleAdminRequest(req, res, pathname, reqUrl.searchParams)).catch(() => {
+    Promise.resolve(handleAdminRequest(req, res, pathname, reqUrl.searchParams)).catch((err) => {
+      console.error(
+        JSON.stringify({
+          severity: 'ERROR',
+          logType: 'caffeination_admin_unhandled',
+          message: err && err.message ? err.message : String(err),
+          stack: err && err.stack ? err.stack : undefined,
+        })
+      );
       if (!res.headersSent) {
         res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ error: 'admin_error' }));
