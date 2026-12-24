@@ -252,7 +252,14 @@ const handleAdminRequest = async (req, res, pathname, searchParams, deps = {}) =
         json(res, 405, { error: 'method_not_allowed' });
         return true;
       }
-      const query = (searchParams && searchParams.get('q')) || '';
+      const query = ((searchParams && searchParams.get('q')) || '').trim();
+      if (!query) {
+        const limit = searchParams && searchParams.get('limit');
+        const pageToken = (searchParams && searchParams.get('pageToken')) || undefined;
+        const list = await service.listUsers({ limit: limit ? Number(limit) : 25, pageToken }, admin);
+        json(res, 200, list);
+        return true;
+      }
       const result = await service.lookupUser(query, admin);
       json(res, 200, result);
       return true;
@@ -299,6 +306,16 @@ const handleAdminRequest = async (req, res, pathname, searchParams, deps = {}) =
     return true;
   } catch (err) {
     const status = err.status || 500;
+    if (status >= 500) {
+      console.error(
+        JSON.stringify({
+          severity: 'ERROR',
+          logType: 'caffeination_admin_error',
+          code: err.code || 'admin_error',
+          message: err.message || String(err),
+        })
+      );
+    }
     json(res, status, {
       error: err.code || 'admin_error',
       message: status >= 500 ? 'Admin request failed.' : err.message,

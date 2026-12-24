@@ -16,10 +16,19 @@ const serializeAuthUser = (user) => ({
   email: user.email || null,
   emailVerified: Boolean(user.emailVerified),
   displayName: user.displayName || null,
+  providers: Array.isArray(user.providerData)
+    ? user.providerData.map((p) => p && p.providerId).filter(Boolean)
+    : [],
   disabled: Boolean(user.disabled),
   createdAt: user.metadata && user.metadata.creationTime ? user.metadata.creationTime : null,
   lastSignInAt: user.metadata && user.metadata.lastSignInTime ? user.metadata.lastSignInTime : null,
 });
+
+const parseTimestampMs = (value) => {
+  if (!value) return 0;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : 0;
+};
 
 const createAdminService = ({ auth, db, now = () => Date.now() }) => {
   const writeAudit = async ({ admin, targetUid, action, path, before, after }) => {
@@ -46,7 +55,7 @@ const createAdminService = ({ auth, db, now = () => Date.now() }) => {
 
   const lookupAuthUser = async (query) => {
     const trimmed = String(query || '').trim();
-    if (!trimmed) throw httpError(400, 'query_required', 'Enter a Google email or Firebase UID.');
+    if (!trimmed) throw httpError(400, 'query_required', 'Enter an email or Firebase UID.');
     try {
       if (isEmailQuery(trimmed)) {
         return await auth.getUserByEmail(trimmed);
@@ -72,6 +81,58 @@ const createAdminService = ({ auth, db, now = () => Date.now() }) => {
       profile: profileSnap.exists ? profileSnap.data() : null,
       todos: todosSnap.docs.map((doc) => doc.data()),
       sessions: sessionsSnap.docs.map((doc) => doc.data()),
+    };
+  };
+
+  const listUsers = async ({ limit = 25, pageToken } = {}, admin) => {
+    const parsedLimit = Number(limit);
+    const safeLimit = Number.isFinite(parsedLimit)
+      ? Math.max(1, Math.min(100, Math.round(parsedLimit)))
+      : 25;
+    const cleanToken = typeof pageToken === 'string' && pageToken.trim() ? pageToken.trim() : undefined;
+
+    const result = await auth.listUsers(safeLimit, cleanToken);
+    const rawUsers = Array.isArray(result && result.users) ? result.users : [];
+
+    const enriched = await Promise.all(
+      rawUsers.map(async (authUser) => {
+        const serialized = serializeAuthUser(authUser);
+        let profile = null;
+        try {
+          const snap = await db.collection('users').doc(authUser.uid).get();
+          if (snap && snap.exists) profile = snap.data();
+        } catch {
+          profile = null;
+        }
+        return {
+          ...serialized,
+          hasProfile: Boolean(profile),
+          profileDisplayName: profile && profile.displayName ? profile.displayName : null,
+          totalSessions: profile && profile.stats ? Number(profile.stats.totalSessions || 0) : 0,
+          totalStamps: profile && profile.loyalty ? Number(profile.loyalty.totalStamps || 0) : 0,
+          profileUpdatedAt: profile && profile.updatedAt ? profile.updatedAt : null,
+        };
+      })
+    );
+
+    enriched.sort((a, b) => {
+      const aRecent = parseTimestampMs(a.lastSignInAt) || parseTimestampMs(a.createdAt);
+      const bRecent = parseTimestampMs(b.lastSignInAt) || parseTimestampMs(b.createdAt);
+      return bRecent - aRecent;
+    });
+
+    await writeAudit({
+      admin,
+      targetUid: null,
+      action: 'list_users',
+      path: 'users',
+      before: null,
+      after: { count: enriched.length, limit: safeLimit, hasPageToken: Boolean(cleanToken) },
+    });
+
+    return {
+      users: enriched,
+      nextPageToken: (result && result.pageToken) || null,
     };
   };
 
@@ -192,6 +253,7 @@ const createAdminService = ({ auth, db, now = () => Date.now() }) => {
   };
 
   return {
+    listUsers,
     lookupUser,
     correctProfile,
     correctPreferences,

@@ -248,6 +248,33 @@ describe('admin HTTP access control', () => {
         getUserByEmail: async () => {
           throw Object.assign(new Error('missing'), { code: 'auth/user-not-found' });
         },
+        listUsers: async () => ({
+          users: [
+            {
+              uid: 'user-1',
+              email: 'pat@example.com',
+              displayName: 'Pat',
+              emailVerified: true,
+              providerData: [{ providerId: 'google.com' }],
+              metadata: {
+                creationTime: '2026-12-20T00:00:00Z',
+                lastSignInTime: '2026-12-23T12:00:00Z',
+              },
+            },
+            {
+              uid: 'user-2',
+              email: 'gh@example.com',
+              displayName: 'Octo',
+              emailVerified: true,
+              providerData: [{ providerId: 'github.com' }],
+              metadata: {
+                creationTime: '2026-12-22T00:00:00Z',
+                lastSignInTime: '2026-12-24T01:00:00Z',
+              },
+            },
+          ],
+          pageToken: 'next-page-1',
+        }),
       },
     };
 
@@ -277,18 +304,36 @@ describe('admin HTTP access control', () => {
 
     const unauth = await request('GET', '/api/admin/me');
     assert.equal(unauth.status, 401);
+
+    const unauthList = await request('GET', '/api/admin/users');
+    assert.equal(unauthList.status, 401);
   });
 
   it('rejects a signed-in account that is not on the allowlist', async () => {
     const denied = await request('GET', '/api/admin/me', { token: 'other-token' });
     assert.equal(denied.status, 403);
     assert.equal(denied.body.error, 'forbidden');
+
+    const deniedList = await request('GET', '/api/admin/users', { token: 'other-token' });
+    assert.equal(deniedList.status, 403);
   });
 
-  it('lets the allowlisted owner look up a user by UID', async () => {
+  it('lets the allowlisted owner list signed-up users and look up a user by UID', async () => {
     const me = await request('GET', '/api/admin/me', { token: 'owner-token' });
     assert.equal(me.status, 200);
     assert.equal(me.body.email, 'owner@example.com');
+
+    const listed = await request('GET', '/api/admin/users?limit=10', { token: 'owner-token' });
+    assert.equal(listed.status, 200);
+    assert.equal(listed.body.users.length, 2);
+    // Most recent sign-in first
+    assert.equal(listed.body.users[0].uid, 'user-2');
+    assert.deepEqual(listed.body.users[0].providers, ['github.com']);
+    assert.equal(listed.body.users[0].hasProfile, false);
+    assert.equal(listed.body.users[1].uid, 'user-1');
+    assert.equal(listed.body.users[1].hasProfile, true);
+    assert.equal(listed.body.users[1].profileDisplayName, 'Pat');
+    assert.equal(listed.body.nextPageToken, 'next-page-1');
 
     const lookup = await request('GET', '/api/admin/users?q=user-1', { token: 'owner-token' });
     assert.equal(lookup.status, 200);
@@ -296,3 +341,28 @@ describe('admin HTTP access control', () => {
     assert.equal(lookup.body.profile.displayName, 'Pat');
   });
 });
+
+describe('firebaseAdmin credentials detection', () => {
+  it('treats Cloud Run K_SERVICE as configured for ADC', () => {
+    const { hasAdminCredentials } = require('./firebaseAdmin');
+    const prevService = process.env.K_SERVICE;
+    const prevJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+    const prevGac = process.env.GOOGLE_APPLICATION_CREDENTIALS;
+    try {
+      delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+      delete process.env.GOOGLE_APPLICATION_CREDENTIALS;
+      delete process.env.K_SERVICE;
+      assert.equal(hasAdminCredentials(), false);
+      process.env.K_SERVICE = 'caffeination';
+      assert.equal(hasAdminCredentials(), true);
+    } finally {
+      if (prevService === undefined) delete process.env.K_SERVICE;
+      else process.env.K_SERVICE = prevService;
+      if (prevJson === undefined) delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+      else process.env.FIREBASE_SERVICE_ACCOUNT_JSON = prevJson;
+      if (prevGac === undefined) delete process.env.GOOGLE_APPLICATION_CREDENTIALS;
+      else process.env.GOOGLE_APPLICATION_CREDENTIALS = prevGac;
+    }
+  });
+});
+

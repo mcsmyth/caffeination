@@ -50,7 +50,11 @@ const parseServiceAccount = () => {
 };
 
 const hasAdminCredentials = () =>
-  Boolean(parseServiceAccount() || process.env.GOOGLE_APPLICATION_CREDENTIALS);
+  Boolean(
+    parseServiceAccount() ||
+      process.env.GOOGLE_APPLICATION_CREDENTIALS ||
+      process.env.K_SERVICE
+  );
 
 let cached = null;
 
@@ -62,6 +66,7 @@ const getAdminServices = () => {
   }
 
   const admin = require('firebase-admin');
+  const { getFirestore } = require('firebase-admin/firestore');
   const publicConfig = loadPublicFirebaseConfig();
   const serviceAccount = parseServiceAccount();
   const projectId =
@@ -84,7 +89,7 @@ const getAdminServices = () => {
   }
 
   const databaseId = publicConfig.firestoreDatabaseId;
-  const db = databaseId ? admin.firestore(admin.app(), databaseId) : admin.firestore();
+  const db = databaseId ? getFirestore(admin.app(), databaseId) : getFirestore(admin.app());
 
   cached = {
     configured: true,

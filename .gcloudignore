@@ -1,12 +1,14 @@
 # Exclude dev/source/git files from Cloud Run --no-build source uploads
-# Keep build/, server.js, server/, Procfile, package.json, and public Firebase web config
+# Keep build/, node_modules/ (pruned to runtime deps), server.js, server/, Procfile, package.json, and public Firebase web config
 .git/
 .gitignore
 .github/
 .vscode/
 .env
 .env.*
-node_modules/
+node_modules/.cache/
+.cache/
+coverage/
 src/
 public/
 tests/
@@ -17,8 +19,9 @@ tailwind.config.js
 postcss.config.js
 *.md
 *.log
-build/static/js/*.map
-build/static/css/*.map
+*.map
+*.d.ts
+*.tsbuildinfo
 firebase-blueprint.json
 firestore.rules
 .firebaserc
