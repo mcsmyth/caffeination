@@ -228,6 +228,75 @@ describe('admin service lookup and audit', () => {
     assert.equal(byEmail.auth.uid, 'user-1');
     assert.equal(byEmail.profile.displayName, 'Pat');
   });
+
+  it('aggregates user activity metrics across usageMetrics and dailySummaries', async () => {
+    const fixedNow = Date.UTC(2026, 11, 24, 18, 0, 0); // 2026-12-24
+    const db = createFakeDb({
+      'users/user-1': {
+        uid: 'user-1',
+        email: 'pat@example.com',
+        displayName: 'Pat',
+        createdAt: fixedNow - 2 * 86400000,
+        updatedAt: fixedNow,
+        stats: { totalSessions: 5, totalFocusSeconds: 7500 },
+        loyalty: { totalStamps: 8, selectedDrinkId: 'espresso' },
+      },
+      'users/user-2': {
+        uid: 'user-2',
+        email: 'sam@example.com',
+        displayName: 'Sam',
+        createdAt: fixedNow - 20 * 86400000,
+        updatedAt: fixedNow - 5 * 86400000,
+        stats: { totalSessions: 2, totalFocusSeconds: 3000 },
+        loyalty: { totalStamps: 3, selectedDrinkId: 'matcha-latte' },
+      },
+      'users/user-1/usageMetrics/2026-12-24': {
+        dateKey: '2026-12-24',
+        visits: 3,
+        totalActiveSeconds: 1800,
+        pageSeconds: { timer_focus: 1500, analytics: 300 },
+        featureCounts: { timer_start: 4, pip_open: 2 },
+        updatedAt: fixedNow,
+      },
+      'users/user-2/usageMetrics/2026-12-19': {
+        dateKey: '2026-12-19',
+        visits: 2,
+        totalActiveSeconds: 900,
+        pageSeconds: { timer_focus: 900 },
+        featureCounts: { timer_start: 2, command_palette: 1 },
+        updatedAt: fixedNow - 5 * 86400000,
+      },
+      'users/user-1/dailySummaries/2026-12-24': {
+        dateKey: '2026-12-24',
+        focusSeconds: 1500,
+        sessionCount: 1,
+        tasksCompleted: 3,
+        updatedAt: fixedNow,
+      },
+    });
+    const service = createAdminService({ auth: {}, db, now: () => fixedNow });
+    const admin = { uid: 'admin-1', email: 'admin@example.com' };
+
+    const metrics = await service.getActivityMetrics({ days: 7 }, admin);
+    assert.equal(metrics.windowDays, 7);
+    assert.equal(metrics.summary.totalUsers, 2);
+    assert.equal(metrics.summary.newUsersInWindow, 1);
+    assert.equal(metrics.summary.dau, 1);
+    assert.equal(metrics.summary.wau, 2);
+    assert.equal(metrics.summary.mau, 2);
+    assert.equal(metrics.summary.totalVisits, 5);
+    assert.equal(metrics.summary.totalActiveSeconds, 2700);
+    assert.equal(metrics.summary.totalFocusSeconds, 1500);
+    assert.equal(metrics.summary.totalSessions, 1);
+    assert.equal(metrics.summary.totalTasksCompleted, 3);
+    assert.equal(metrics.summary.totalStamps, 11);
+    assert.equal(metrics.dailyTrend.length, 7);
+    assert.equal(metrics.featureBreakdown[0].feature, 'timer_start');
+    assert.equal(metrics.featureBreakdown[0].count, 6);
+    assert.equal(metrics.pageBreakdown[0].page, 'timer_focus');
+    assert.equal(metrics.pageBreakdown[0].seconds, 2400);
+    assert.equal(db.audits[0].action, 'view_metrics');
+  });
 });
 
 describe('admin HTTP access control', () => {

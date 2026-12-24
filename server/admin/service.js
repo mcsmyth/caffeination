@@ -53,6 +53,23 @@ const serializeFirestoreUserSummary = (uid, profile) => ({
   lastSignInAt: profile && profile.updatedAt ? new Date(profile.updatedAt).toISOString() : null,
 });
 
+const toUtcDateKey = (ms) => {
+  const d = new Date(ms);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const buildRecentDateKeys = (nowMs, days) => {
+  const keys = [];
+  const dayMs = 24 * 60 * 60 * 1000;
+  for (let i = days - 1; i >= 0; i -= 1) {
+    keys.push(toUtcDateKey(nowMs - i * dayMs));
+  }
+  return keys;
+};
+
 const createAdminService = ({ auth, db, now = () => Date.now() }) => {
   const writeAudit = async ({ admin, targetUid, action, path, before, after }) => {
     const row = {
@@ -355,9 +372,228 @@ const createAdminService = ({ auth, db, now = () => Date.now() }) => {
     return next;
   };
 
+  const getActivityMetrics = async ({ days = 14 } = {}, admin) => {
+    const isAll = String(days).toLowerCase() === 'all';
+    const parsedDays = isAll ? null : Math.max(1, Math.min(90, Math.round(Number(days) || 14)));
+    const nowMs = now();
+    const dayMs = 24 * 60 * 60 * 1000;
+    const todayKey = toUtcDateKey(nowMs);
+    const wauCutoffKey = toUtcDateKey(nowMs - 6 * dayMs);
+    const mauCutoffKey = toUtcDateKey(nowMs - 29 * dayMs);
+    const windowKeys = parsedDays ? buildRecentDateKeys(nowMs, parsedDays) : null;
+    const windowStartKey = windowKeys ? windowKeys[0] : null;
+    const windowStartMs = parsedDays ? nowMs - parsedDays * dayMs : 0;
+
+    const usersSnap = await db.collection('users').get();
+    const userDocs = usersSnap.docs.map((doc) => {
+      const data = doc.data() || {};
+      return { uid: data.uid || doc.id, profile: data };
+    });
+
+    const perUserSubcollections = await Promise.all(
+      userDocs.map(async ({ uid, profile }) => {
+        const userRef = db.collection('users').doc(uid);
+        const [usageSnap, summarySnap] = await Promise.all([
+          userRef.collection('usageMetrics').get().catch(() => ({ docs: [] })),
+          userRef.collection('dailySummaries').get().catch(() => ({ docs: [] })),
+        ]);
+        return {
+          uid,
+          profile,
+          usageDocs: (usageSnap && usageSnap.docs ? usageSnap.docs : []).map((d) => d.data() || {}),
+          summaryDocs: (summarySnap && summarySnap.docs ? summarySnap.docs : []).map((d) => d.data() || {}),
+        };
+      })
+    );
+
+    const dauSet = new Set();
+    const wauSet = new Set();
+    const mauSet = new Set();
+    const windowActiveUsersSet = new Set();
+    const dailyMap = new Map();
+
+    const ensureDay = (dateKey) => {
+      if (!dailyMap.has(dateKey)) {
+        dailyMap.set(dateKey, {
+          dateKey,
+          activeUserSet: new Set(),
+          visits: 0,
+          activeSeconds: 0,
+          focusSeconds: 0,
+          sessions: 0,
+          tasksCompleted: 0,
+        });
+      }
+      return dailyMap.get(dateKey);
+    };
+
+    if (windowKeys) {
+      for (const key of windowKeys) ensureDay(key);
+    }
+
+    const featureTotals = {};
+    const pageTotals = {};
+    const drinkCounts = {};
+    let newUsersInWindow = 0;
+    let totalVisits = 0;
+    let totalActiveSeconds = 0;
+    let totalFocusSeconds = 0;
+    let totalSessions = 0;
+    let totalTasksCompleted = 0;
+    let totalStamps = 0;
+    let lifetimeFocusSeconds = 0;
+    let lifetimeSessions = 0;
+
+    const markUserActiveOnDay = (uid, dateKey) => {
+      if (!dateKey || typeof dateKey !== 'string') return;
+      if (dateKey === todayKey) dauSet.add(uid);
+      if (dateKey >= wauCutoffKey) wauSet.add(uid);
+      if (dateKey >= mauCutoffKey) mauSet.add(uid);
+      if (!windowStartKey || dateKey >= windowStartKey) {
+        windowActiveUsersSet.add(uid);
+        ensureDay(dateKey).activeUserSet.add(uid);
+      }
+    };
+
+    for (const { uid, profile, usageDocs, summaryDocs } of perUserSubcollections) {
+      if (typeof profile.createdAt === 'number' && profile.createdAt >= windowStartMs) {
+        newUsersInWindow += 1;
+      }
+      if (typeof profile.updatedAt === 'number' && profile.updatedAt > 0) {
+        markUserActiveOnDay(uid, toUtcDateKey(profile.updatedAt));
+      }
+      if (profile.stats) {
+        lifetimeFocusSeconds += Number(profile.stats.totalFocusSeconds || 0);
+        lifetimeSessions += Number(profile.stats.totalSessions || 0);
+      }
+      if (profile.loyalty) {
+        totalStamps += Number(profile.loyalty.totalStamps || 0);
+        const drinkId = profile.loyalty.selectedDrinkId;
+        if (typeof drinkId === 'string' && drinkId) {
+          drinkCounts[drinkId] = (drinkCounts[drinkId] || 0) + 1;
+        }
+      }
+
+      for (const u of usageDocs) {
+        const dk = u.dateKey;
+        if (typeof dk !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dk)) continue;
+        markUserActiveOnDay(uid, dk);
+        if (windowStartKey && dk < windowStartKey) continue;
+
+        const day = ensureDay(dk);
+        const visits = Number(u.visits || 0);
+        const activeSecs = Number(u.totalActiveSeconds || 0);
+        day.visits += visits;
+        day.activeSeconds += activeSecs;
+        totalVisits += visits;
+        totalActiveSeconds += activeSecs;
+
+        if (u.featureCounts && typeof u.featureCounts === 'object') {
+          for (const [key, val] of Object.entries(u.featureCounts)) {
+            const n = Number(val || 0);
+            if (n > 0) featureTotals[key] = (featureTotals[key] || 0) + n;
+          }
+        }
+        if (u.pageSeconds && typeof u.pageSeconds === 'object') {
+          for (const [key, val] of Object.entries(u.pageSeconds)) {
+            const n = Number(val || 0);
+            if (n > 0) pageTotals[key] = (pageTotals[key] || 0) + n;
+          }
+        }
+      }
+
+      for (const s of summaryDocs) {
+        const dk = s.dateKey;
+        if (typeof dk !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dk)) continue;
+        markUserActiveOnDay(uid, dk);
+        if (windowStartKey && dk < windowStartKey) continue;
+
+        const day = ensureDay(dk);
+        const focusSecs = Number(s.focusSeconds || 0);
+        const sess = Number(s.sessionCount || 0);
+        const tasks = Number(s.tasksCompleted || 0);
+        day.focusSeconds += focusSecs;
+        day.sessions += sess;
+        day.tasksCompleted += tasks;
+        totalFocusSeconds += focusSecs;
+        totalSessions += sess;
+        totalTasksCompleted += tasks;
+      }
+    }
+
+    const dailyTrend = Array.from(dailyMap.values())
+      .sort((a, b) => a.dateKey.localeCompare(b.dateKey))
+      .slice(-60)
+      .map((d) => ({
+        dateKey: d.dateKey,
+        activeUsers: d.activeUserSet.size,
+        visits: Math.round(d.visits),
+        activeSeconds: Math.round(d.activeSeconds),
+        focusSeconds: Math.round(d.focusSeconds),
+        sessions: Math.round(d.sessions),
+        tasksCompleted: Math.round(d.tasksCompleted),
+      }));
+
+    const totalFeatureEvents = Object.values(featureTotals).reduce((sum, n) => sum + n, 0);
+    const featureBreakdown = Object.entries(featureTotals)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 12)
+      .map(([feature, count]) => ({
+        feature,
+        count: Math.round(count),
+        pct: totalFeatureEvents > 0 ? Math.round((count / totalFeatureEvents) * 100) : 0,
+      }));
+
+    const totalPageSecs = Object.values(pageTotals).reduce((sum, n) => sum + n, 0);
+    const pageBreakdown = Object.entries(pageTotals)
+      .sort((a, b) => b[1] - a[1])
+      .map(([page, seconds]) => ({
+        page,
+        seconds: Math.round(seconds),
+        pct: totalPageSecs > 0 ? Math.round((seconds / totalPageSecs) * 100) : 0,
+      }));
+
+    const drinkBreakdown = Object.entries(drinkCounts)
+      .sort((a, b) => b[1] - a[1])
+      .map(([drinkId, users]) => ({ drinkId, users }));
+
+    await writeAudit({
+      admin,
+      targetUid: null,
+      action: 'view_metrics',
+      path: 'metrics',
+      before: null,
+      after: { windowDays: isAll ? 'all' : parsedDays, totalUsers: userDocs.length },
+    });
+
+    return {
+      generatedAt: nowMs,
+      windowDays: isAll ? 'all' : parsedDays,
+      summary: {
+        totalUsers: userDocs.length,
+        newUsersInWindow,
+        activeUsersInWindow: windowActiveUsersSet.size,
+        dau: dauSet.size,
+        wau: wauSet.size,
+        mau: mauSet.size,
+        totalVisits: Math.round(totalVisits),
+        totalActiveSeconds: Math.round(totalActiveSeconds),
+        totalFocusSeconds: Math.round(isAll ? Math.max(totalFocusSeconds, lifetimeFocusSeconds) : totalFocusSeconds),
+        totalSessions: Math.round(isAll ? Math.max(totalSessions, lifetimeSessions) : totalSessions),
+        totalTasksCompleted: Math.round(totalTasksCompleted),
+        totalStamps: Math.round(totalStamps),
+      },
+      dailyTrend,
+      featureBreakdown,
+      pageBreakdown,
+      drinkBreakdown,
+    };
+  };
+
   return {
     listUsers,
     lookupUser,
+    getActivityMetrics,
     correctProfile,
     correctPreferences,
     correctLoyalty,
